@@ -225,7 +225,7 @@ int32_t GLContext::Initialize( uint32_t width, uint32_t height )
 
 
 	eglInitialize( mEGLDisplay, &majorVersion, &minorVersion );
-	eglBindAPI( EGL_OPENGL_API );
+	eglBindAPI( EGL_OPENGL_ES_API );
 /*
 	eglGetConfigs( mEGLDisplay, nullptr, 0, &count );
 	EGLConfig* configs = (EGLConfig*)malloc( count * sizeof(count) );
