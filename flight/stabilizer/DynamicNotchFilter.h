@@ -16,12 +16,13 @@ typedef float fftwf_complex[2];
 template<typename V> class _DynamicNotchFilterBase : public Filter<V>
 {
 public:
-	_DynamicNotchFilterBase( uint8_t n );
+	_DynamicNotchFilterBase( uint8_t n, uint32_t sampleRate );
 	virtual ~_DynamicNotchFilterBase() {}
 
 	template<typename T, uint8_t N> Vector<T, N> filter( const Vector<T, N>& input, float dt );
 	virtual V state();
-	void Start();
+	void analyze( float dt );
+	float centerFrequency( uint8_t axis, uint8_t notch ) const { return mPeakFilters[axis][notch].filter->centerFrequency(); }
 
 	template<typename T, uint8_t N> std::vector<Vector<T, N>> dftOutput() {
 		assert(N == mN);
@@ -61,21 +62,18 @@ protected:
 	V mState;
 	float mFixedDt;
 	uint32_t mNumSamples;
-	uint32_t mSampleResolution;
+	float mBinWidth;
 	uint32_t mInputIndex;
 	std::mutex mInputMutex;
 	std::vector<DFT> mDFTs;
 	std::vector<std::vector<PeakFilter>> mPeakFilters;
-	HookThread<_DynamicNotchFilterBase<V>>* mAnalysisThread;
-
-	bool analysisRun();
 };
 
 
 LUA_CLASS template<typename V> class DynamicNotchFilter : public _DynamicNotchFilterBase<V>
 {
 public:
-	DynamicNotchFilter();
+	DynamicNotchFilter( uint32_t sampleRate );
 	~DynamicNotchFilter() {}
 
 	void pushSample( const V& sample );
@@ -103,4 +101,8 @@ public:
 
 	LUA_PROPERTY("min_frequency") void setMinFrequency( uint32_t f ) { mMinFreq = f; }
 	LUA_PROPERTY("max_frequency") void setMaxFrequency( uint32_t f ) { mMaxFreq = f; }
+
+private:
+	bool analysisRun();
+	HookThread<DynamicNotchFilter_3>* mAnalysisThread;
 };

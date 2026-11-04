@@ -1,12 +1,10 @@
 #include <cassert>
-#include <Main.h>
-#include <IMU.h>
 #include "DynamicNotchFilter.h"
 #include "SVFFilter.h"
 #include <fftw3.h>
 
 
-template<typename V> _DynamicNotchFilterBase<V>::_DynamicNotchFilterBase( uint8_t n )
+template<typename V> _DynamicNotchFilterBase<V>::_DynamicNotchFilterBase( uint8_t n, uint32_t sampleRate )
 	: Filter<V>()
 	, mMinFreq( 50 )
 	, mMaxFreq( 600 )
@@ -14,17 +12,17 @@ template<typename V> _DynamicNotchFilterBase<V>::_DynamicNotchFilterBase( uint8_
 	, mState( V() )
 	, mFixedDt( 0.0f )
 	, mInputIndex( 0 )
-	, mAnalysisThread( new HookThread<_DynamicNotchFilterBase<V>>( "dnf", this, &_DynamicNotchFilterBase<V>::analysisRun ) )
 {
-	fDebug( (int)n );
-	uint32_t nSamples = 1000000 / Main::instance()->config()->Integer( "stabilizer.loop_time", 2000 );
+	fDebug( (int)n, sampleRate );
+	uint32_t nSamples = sampleRate;
 	mFixedDt = 1.0f / nSamples;
 	mNumSamples = std::min( nSamples, 512U );
-	mSampleResolution = nSamples / mNumSamples;
+	mBinWidth = float(nSamples) / float(mNumSamples);
 	mDFTs.resize( n );
 	mDFTs.reserve( n );
 	for ( uint8_t i = 0; i < n; i++ ) {
 		mDFTs[i].input = (float*)fftwf_malloc( sizeof(float) * mNumSamples );
+		memset( mDFTs[i].input, 0, sizeof(float) * mNumSamples );
 		mDFTs[i].inputBuffer = (float*)fftwf_malloc( sizeof(float) * mNumSamples );
 		mDFTs[i].output = (fftwf_complex*)fftwf_malloc( sizeof(fftwf_complex) * ( mNumSamples / 2 + 1 ) );
 		mDFTs[i].plan = fftwf_plan_dft_r2c_1d( mNumSamples, mDFTs[i].inputBuffer, mDFTs[i].output, FFTW_ESTIMATE );
@@ -38,29 +36,14 @@ template<typename V> _DynamicNotchFilterBase<V>::_DynamicNotchFilterBase( uint8_
 			mPeakFilters[i][p].filter = new BiquadFilter<float>( 4.0f );
 		}
 	}
-	Start();
 }
 
 
-template<> DynamicNotchFilter<float>::DynamicNotchFilter()
-	: _DynamicNotchFilterBase<float>( 1 )
-{
-	fDebug( (int)1 );
-}
-
-
-template<typename V> void _DynamicNotchFilterBase<V>::Start()
-{
-	uint32_t main_freq = 1000000 / Main::instance()->config()->Integer( "stabilizer.loop_time", 2000 );
-	mAnalysisThread->setFrequency( main_freq / 12 );
-	mAnalysisThread->Start();
-}
-
-
-template<> DynamicNotchFilter<Vector<float, 1>>::DynamicNotchFilter() : _DynamicNotchFilterBase<Vector<float,1>>( 1 ) {}
-template<> DynamicNotchFilter<Vector<float, 2>>::DynamicNotchFilter() : _DynamicNotchFilterBase<Vector<float,2>>( 2 ) {}
-template<> DynamicNotchFilter<Vector<float, 3>>::DynamicNotchFilter() : _DynamicNotchFilterBase<Vector<float,3>>( 3 ) {}
-template<> DynamicNotchFilter<Vector<float, 4>>::DynamicNotchFilter() : _DynamicNotchFilterBase<Vector<float,4>>( 4 ) {}
+template<> DynamicNotchFilter<float>::DynamicNotchFilter( uint32_t sampleRate ) : _DynamicNotchFilterBase<float>( 1, sampleRate ) {}
+template<> DynamicNotchFilter<Vector<float, 1>>::DynamicNotchFilter( uint32_t sampleRate ) : _DynamicNotchFilterBase<Vector<float,1>>( 1, sampleRate ) {}
+template<> DynamicNotchFilter<Vector<float, 2>>::DynamicNotchFilter( uint32_t sampleRate ) : _DynamicNotchFilterBase<Vector<float,2>>( 2, sampleRate ) {}
+template<> DynamicNotchFilter<Vector<float, 3>>::DynamicNotchFilter( uint32_t sampleRate ) : _DynamicNotchFilterBase<Vector<float,3>>( 3, sampleRate ) {}
+template<> DynamicNotchFilter<Vector<float, 4>>::DynamicNotchFilter( uint32_t sampleRate ) : _DynamicNotchFilterBase<Vector<float,4>>( 4, sampleRate ) {}
 
 
 template<> void DynamicNotchFilter<float>::pushSample( const float& sample )
@@ -139,12 +122,11 @@ template<typename V> V _DynamicNotchFilterBase<V>::state()
 }
 
 
-template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotchFilterBase<V>::analysisRun()
+template<typename V> __attribute__((optimize("unroll-loops"))) void _DynamicNotchFilterBase<V>::analyze( float dT )
 {
 	// printf( "\n" );
-	const float dT = 1.0f / float(mAnalysisThread->frequency());
-	const uint32_t binMin = mMinFreq / ( mSampleResolution * 2 );
-	const uint32_t binMax = std::min( mMaxFreq / ( mSampleResolution * 2 ), mNumSamples / 2 + 1 );
+	const uint32_t binMin = uint32_t( float(mMinFreq) / mBinWidth );
+	const uint32_t binMax = std::min( uint32_t( float(mMaxFreq) / mBinWidth ), mNumSamples / 2 + 1 );
 
 	// Copy input samples to aligned FFTW3 buffer
 	mInputMutex.lock();
@@ -175,8 +157,7 @@ template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotc
 	memset( noise, 0, sizeof(float) * mN );
 	for ( uint8_t i = 0; i < mN; i++ ) {
 		for ( uint32_t j = 0; j < mNumSamples / 2 + 1; j++ ) {
-			// mDFTs[i].magnitude[j] = std::sqrt( mDFTs[i].output[j][0] * mDFTs[i].output[j][0] + mDFTs[i].output[j][1] * mDFTs[i].output[j][1] );
-			mDFTs[i].magnitude[j] = std::abs( mDFTs[i].output[j][0] );
+			mDFTs[i].magnitude[j] = std::sqrt( mDFTs[i].output[j][0] * mDFTs[i].output[j][0] + mDFTs[i].output[j][1] * mDFTs[i].output[j][1] );
 			if ( j >= binMin && j<= binMax ) {
 				noise[i] += mDFTs[i].magnitude[j];
 			}
@@ -207,7 +188,7 @@ template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotc
 			if ( /*val > localMean &&*/ std::abs(val) > 0.0f && above ) {
 				for ( uint8_t k = 0; k < maxPeaks; k++ ) {
 					if ( val > peaks[i][k].magnitude ) {
-						// if(i==1)printf( "found peak at % 4d (% 4d Hz) magnitude=%4.4f\n", j, j * mSampleResolution * 2, val );
+						// if(i==1)printf( "found peak at % 4d (% 4d Hz) magnitude=%4.4f\n", j, int(j * mBinWidth), val );
 						for ( uint8_t l = maxPeaks - 1; l > k; l-- ) {
 							peaks[i][l].frequency = peaks[i][l - 1].frequency;
 							peaks[i][l].magnitude = peaks[i][l - 1].magnitude;
@@ -262,13 +243,8 @@ template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotc
 		// noiseFloor[i] *= 2.0f;
 	}
 
-	BlackBox* bb = Main::instance()->blackbox();
-	std::vector<float> centerFrequencies;
-	centerFrequencies.resize( DYNAMIC_NOTCH_COUNT );
-
 	//  Process peaks
 	for ( uint8_t i = 0; i < mN; i++ ) {
-		memset( centerFrequencies.data(), 0, sizeof(float) * DYNAMIC_NOTCH_COUNT );
 		// const std::vector<float>& dft = mDFTs[i].magnitude;
 		const std::vector<Peak>& axisPeaks = peaks[i];
 		// Collect the valid detected peaks (frequency in Hz + magnitude).
@@ -279,7 +255,7 @@ template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotc
 			if ( axisPeaks[p].dftIndex == 0 || axisPeaks[p].magnitude <= noiseFloor[i] ) {
 				continue;
 			}
-			peakFreq[validPeaks] = axisPeaks[p].frequency * float(mNumSamples * mSampleResolution);
+			peakFreq[validPeaks] = axisPeaks[p].frequency * float(mNumSamples) * mBinWidth;
 			peakMag[validPeaks] = axisPeaks[p].magnitude;
 			validPeaks++;
 		}
@@ -340,27 +316,12 @@ template<typename V> __attribute__((optimize("unroll-loops"))) bool _DynamicNotc
 				break;
 			}
 		}
-
-		// Log every notch's actual (held) frequency, not just the ones updated this window.
-		for ( int j = 0; j < DYNAMIC_NOTCH_COUNT; j++ ) {
-			centerFrequencies[j] = mPeakFilters[i][j].filter->centerFrequency();
-		}
-		if ( bb != nullptr ) {
-			bool allZeros = true;
-			for ( int p = 0; p < DYNAMIC_NOTCH_COUNT and allZeros; p++ ) {
-				allZeros &= ( centerFrequencies[p] == 0.0f );
-			}
-			if ( not allZeros ) {
-				bb->Enqueue( "DynamicNotchFilter:centerFrequencies[" + std::to_string(i) + "]", centerFrequencies );
-			}
-		}
 	}
 
 	delete[] noiseFloor;
 	delete[] peaksCount;
 	delete[] peaks;
 	delete[] noise;
-	return true;
 }
 
 
@@ -372,9 +333,3 @@ template class _DynamicNotchFilterBase<Vector3f>;
 template class DynamicNotchFilter<Vector<float, 3>>;
 template class _DynamicNotchFilterBase<Vector4f>;
 template class DynamicNotchFilter<Vector<float, 4>>;
-
-
-DynamicNotchFilter_3::DynamicNotchFilter_3()
-	: DynamicNotchFilter<Vector<float, 3>>()
-{
-}
