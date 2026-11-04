@@ -198,6 +198,7 @@ public:
 	static void setVerbose( bool en ) { if ( en ) mDebugLevel = Verbose; }
 	static void setLogFile( const std::string& filename ) { mLogFile = std::ofstream(filename); }
 	static void setColors( bool enabled ) { mColors = enabled; }
+	static void setLogTag( const std::string& tag ) { mLogTag = tag; }
 	static bool verbose() { return ( mDebugLevel >= Verbose ); }
 	static bool trace() { return ( mDebugLevel >= Trace ); }
 	static pthread_t mMainThread;
@@ -225,6 +226,7 @@ private:
 	static std::mutex mLogMutex;
 	static std::ofstream mLogFile;
 	static bool mColors;
+	static std::string mLogTag;
 	static Level mDebugLevel;
 	std::stringstream mStream;
 	Level mLevel;
