@@ -24,6 +24,7 @@ protected:
 	virtual void setSpeedRaw( float speed, bool force_hw_update );
 	DShotDriver* mDriver;
 	uint32_t mPin;
+	bool mSpinning;
 	std::atomic<bool> mRequestTelemetry;
 };
 

@@ -195,15 +195,19 @@ void DShotDriver::Kill() noexcept
 		usleep( 1000 );
 	}
 	memset( mDRMBuffer, 0, mDRMPitch * mDRMHeight );
+	// Once the DRM master is gone, fbcon is restored on every output, including the DPI
+	for ( auto iter = mPinValues.begin(); iter != mPinValues.end(); ++iter ) {
+		GPIO::setPUD( iter->first, GPIO::PullUp );
+		GPIO::setMode( iter->first, GPIO::Input );
+	}
 }
 
 
 void DShotDriver::setPinValue( uint32_t pin, uint16_t value, bool telemetry )
 {
-	if ( mPinValues.find(pin) == mPinValues.end() ) {
+	if ( mPinValues.find(pin) == mPinValues.end() or mFlatValues[pin] ) {
 		gDebug() << "Setting pin " << pin << " to Alt2";
 		GPIO::setMode( pin, GPIO::Alt2 );
-		GPIO::setPUD( pin, GPIO::PullDown );
 	}
 
 	value = (value << 1) | telemetry;
@@ -214,11 +218,9 @@ void DShotDriver::setPinValue( uint32_t pin, uint16_t value, bool telemetry )
 
 void DShotDriver::disablePinValue( uint32_t pin )
 {
-	if ( mPinValues.find(pin) == mPinValues.end() ) {
-		gDebug() << "Setting pin " << pin << " to Alt2";
-		GPIO::setMode( pin, GPIO::Alt2 );
-		GPIO::setPUD( pin, GPIO::PullDown );
-	}
+	// Released to the ESC pull-up rather than driven flat, so that no DPI output (e.g. fbcon) can reach the ESC
+	GPIO::setPUD( pin, GPIO::PullUp );
+	GPIO::setMode( pin, GPIO::Input );
 
 	mFlatValues[pin] = true;
 	mPinValues[pin] = 0xFFFFFFFF;
