@@ -44,6 +44,7 @@ ThreadBase::ThreadBase( const string& name )
 	, mPriorityFifo( false )
 	, mFrequency( 0 )
 	, mFrequencyTick( 0 )
+	, mSpinWait( 0 )
 {
 	mThreads.emplace_back( this );
 	gDebug() << "New thread : " << name;
@@ -163,4 +164,10 @@ void ThreadBase::setPriority( int p, int affinity, bool priorityFifo )
 void ThreadBase::setFrequency( uint32_t hz )
 {
 	mFrequency = hz;
+}
+
+
+void ThreadBase::setSpinWait( uint32_t us )
+{
+	mSpinWait = us;
 }

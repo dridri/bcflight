@@ -74,6 +74,9 @@ Main::Main( int ac, char** av )
 	: mReady( false )
 	, mLPS( 0 )
 	, mLPSCounter( 0 )
+	, mWorkSum( 0 )
+	, mWorkMax( 0 )
+	, mDtMax( 0 )
 	, mPowerThread( nullptr )
 	, mBlackBox( nullptr )
 	, mIMU( nullptr )
@@ -175,6 +178,7 @@ Main::Main( int ac, char** av )
 	mTicks = mBoard->GetTicks();
 	mStabilizerThread->Start();
 	mStabilizerThread->setPriority( 99, 3, true );
+	mStabilizerThread->setSpinWait( 30 );
 #endif // BUILD_stabilizer
 
 #ifdef SYSTEM_NAME_Linux
@@ -212,6 +216,7 @@ bool Main::StabilizerThreadRun()
 #ifdef BUILD_stabilizer
 	uint64_t tick = mBoard->GetTicks();
 	float dt = ((float)( tick - mTicks ) ) / 1000000.0f;
+	mDtMax = std::max( mDtMax, tick - mTicks );
 	mTicks = tick;
 
 	// Limit dT to 2x the loop time
@@ -236,12 +241,21 @@ bool Main::StabilizerThreadRun()
 		mStabilizerThread->setFrequency( 1000000 / mLoopTime );
 	}
 
+	const uint64_t work = mBoard->GetTicks() - tick;
+	mWorkSum += work;
+	mWorkMax = std::max( mWorkMax, work );
+
 	mLPSCounter++;
-	if ( mBoard->GetTicks() >= mLPSTicks + 1000 * 1000 / 10 ) {
-		mLPS = mLPSCounter * 10;
-		mLPSCounter = 0;
-		mLPSTicks = mBoard->GetTicks();
+	const uint64_t lpsTicks = mBoard->GetTicks();
+	if ( lpsTicks >= mLPSTicks + 1000 * 1000 / 10 ) {
+		mLPS = (uint32_t)( ( (uint64_t)mLPSCounter * 1000000ULL + ( lpsTicks - mLPSTicks ) / 2 ) / ( lpsTicks - mLPSTicks ) );
 		mBlackBox->Enqueue( "Stabilizer:lps", to_string(mLPS) );
+		mBlackBox->Enqueue( "Stabilizer:timing", "\"" + to_string( mWorkSum / mLPSCounter ) + "," + to_string( mWorkMax ) + "," + to_string( mDtMax ) + "\"" );
+		mLPSCounter = 0;
+		mWorkSum = 0;
+		mWorkMax = 0;
+		mDtMax = 0;
+		mLPSTicks = lpsTicks;
 	}
 
 	return true;

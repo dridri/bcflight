@@ -43,7 +43,8 @@ protected:
 	uint32_t mID;
 	FILE* mFile;
 #ifdef SYSTEM_NAME_Linux
-	mutex mQueueMutex;
+	void Push( list< string >& entries );
+	pthread_mutex_t mQueueMutex;
 	uint32_t mSyncCounter;
 	static const uint32_t MAX_QUEUE_SIZE = 1000; // overrun threshold
 	static const uint32_t OVERRUN_DROP_COUNT = 100; // number of entries to skip in case of overrun

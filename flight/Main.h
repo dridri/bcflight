@@ -83,6 +83,9 @@ private:
 	uint64_t mLPSTicks;
 	uint32_t mLPS;
 	uint32_t mLPSCounter;
+	uint64_t mWorkSum;
+	uint64_t mWorkMax;
+	uint64_t mDtMax;
 
 	Config* mConfig;
 	Console* mConsole;

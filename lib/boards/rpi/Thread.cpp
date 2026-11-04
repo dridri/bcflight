@@ -17,6 +17,8 @@
 **/
 
 #include <unistd.h>
+#include <time.h>
+#include <errno.h>
 // #include <wiringPi.h>
 #include <iostream>
 #include "Thread.h"
@@ -143,15 +145,41 @@ void Thread::ThreadEntry()
 			}
 		}
 		if ( mFrequency > 0 ) {
-			uint32_t div = 1000000L / mFrequency;
-			int64_t drift = mFrequency >= 1000 ? -50 : -250;
-			mFrequencyTick = Board::WaitTick( div, mFrequencyTick, drift );
+			const uint64_t period = 1000000000ULL / mFrequency;
+			const uint64_t now = monotonicNs();
+			mFrequencyTick += period;
+			if ( mFrequencyTick + period < now ) {
+				mFrequencyTick = now;
+			} else {
+				waitUntil( mFrequencyTick );
+			}
 		}
 	} while ( not mStopped and run() );
 	mIsRunning = false;
 	mFinished = true;
 	mSpawned = false;
 	pthread_exit( nullptr );
+}
+
+
+uint64_t Thread::monotonicNs()
+{
+	struct timespec now;
+	clock_gettime( CLOCK_MONOTONIC, &now );
+	return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
+}
+
+
+void Thread::waitUntil( uint64_t deadline )
+{
+	const uint64_t wake = deadline - (uint64_t)mSpinWait * 1000ULL;
+	if ( wake > monotonicNs() ) {
+		struct timespec ts = { (time_t)( wake / 1000000000ULL ), (long)( wake % 1000000000ULL ) };
+		while ( clock_nanosleep( CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr ) == EINTR ) {
+		}
+	}
+	while ( monotonicNs() < deadline ) {
+	}
 }
 
 

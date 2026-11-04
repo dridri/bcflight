@@ -84,6 +84,7 @@ public:
 private:
 	bool StatsThreadRun();
 	static void SegFaultHandler( int sig );
+	static void TerminateHandler( int sig );
 
 	static uint64_t mTicksBase;
 	static map< string, string > mRegisters;

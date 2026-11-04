@@ -45,6 +45,8 @@ protected:
 
 private:
 	void ThreadEntry();
+	void waitUntil( uint64_t deadline );
+	static uint64_t monotonicNs();
 	pthread_t mThread;
 	bool mSpawned;
 };

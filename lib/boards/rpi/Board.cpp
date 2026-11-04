@@ -99,6 +99,16 @@ Board::Board()
 	sa.sa_handler = &Board::SegFaultHandler;
 	sigaction( 11, &sa, NULL );
 
+	// Replaces pigpio's handler, which terminates pigpio before exit(): DShotDriver::Kill() could then no longer
+	// release the DShot pins, left on the DPI where fbcon comes back
+	struct sigaction term;
+	memset( &term, 0, sizeof(term) );
+	term.sa_handler = &Board::TerminateHandler;
+	sigaction( SIGINT, &term, NULL );
+	sigaction( SIGTERM, &term, NULL );
+	// systemd sends SIGCONT right after SIGTERM, and pigpio also terminates on it
+	signal( SIGCONT, SIG_DFL );
+
 	ifstream file( "/var/flight/registers" );
 	string line;
 	if ( file.is_open() ) {
@@ -128,6 +138,12 @@ Board::~Board()
 void Board::AtExit()
 {
 	PWM::terminate(0);
+}
+
+
+void Board::TerminateHandler( int sig )
+{
+	exit( 128 + sig );
 }
 
 

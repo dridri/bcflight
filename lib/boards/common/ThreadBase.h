@@ -46,6 +46,7 @@ public:
 	uint32_t frequency() const;
 
 	void setFrequency( uint32_t hz );
+	void setSpinWait( uint32_t us );
 	void setPriority( int p, int affinity = -1, bool priorityFifo = false );
 	const string& name() const;
 
@@ -72,6 +73,7 @@ protected:
 	bool mPriorityFifo;
 	uint32_t mFrequency;
 	uint64_t mFrequencyTick;
+	uint32_t mSpinWait;
 
 	static list< ThreadBase* >& threads();
 };

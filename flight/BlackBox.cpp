@@ -15,6 +15,12 @@ BlackBox::BlackBox()
 #endif
 {
 #ifdef SYSTEM_NAME_Linux
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init( &attr );
+	pthread_mutexattr_setprotocol( &attr, PTHREAD_PRIO_INHERIT );
+	pthread_mutex_init( &mQueueMutex, &attr );
+	pthread_mutexattr_destroy( &attr );
+
 	char filename[256];
 	DIR* dir;
 	struct dirent* ent;
@@ -80,13 +86,21 @@ void BlackBox::Enqueue( const string& data, const string& value )
 
 #ifdef SYSTEM_NAME_Linux
 	uint64_t time = Board::GetTicks();
-	string str = to_string(time) + "," + data + "," + value;
-
-	mQueueMutex.lock();
-	mQueue.emplace_back( str );
-	mQueueMutex.unlock();
+	list< string > entries;
+	entries.emplace_back( to_string(time) + "," + data + "," + value );
+	Push( entries );
 #endif
 }
+
+
+#ifdef SYSTEM_NAME_Linux
+void BlackBox::Push( list< string >& entries )
+{
+	pthread_mutex_lock( &mQueueMutex );
+	mQueue.splice( mQueue.end(), entries );
+	pthread_mutex_unlock( &mQueueMutex );
+}
+#endif
 
 
 #define CHECK_ENABLED() \
@@ -173,13 +187,11 @@ void BlackBox::Enqueue( const string* data, const string* values, int n )
 
 #ifdef SYSTEM_NAME_Linux
 	uint64_t time = Board::GetTicks();
-
-	mQueueMutex.lock();
+	list< string > entries;
 	for ( int i = 0; i < n; i++ ) {
-		string str = to_string(time) + "," + data[i] + "," + values[i];
-		mQueue.emplace_back( str );
+		entries.emplace_back( to_string(time) + "," + data[i] + "," + values[i] );
 	}
-	mQueueMutex.unlock();
+	Push( entries );
 #endif
 }
 
@@ -193,13 +205,12 @@ void BlackBox::Enqueue( const char* data[], const char* values[], int n )
 #ifdef SYSTEM_NAME_Linux
 	uint64_t time = Board::GetTicks();
 	char str[2048] = "";
-
-	mQueueMutex.lock();
+	list< string > entries;
 	for ( int i = 0; i < n; i++ ) {
 		sprintf( str, "%llu,%s,%s", time, data[i], values[i] );
-		mQueue.emplace_back( string(str) );
+		entries.emplace_back( str );
 	}
-	mQueueMutex.unlock();
+	Push( entries );
 #endif
 }
 
@@ -224,27 +235,25 @@ bool BlackBox::run()
 	// return false;
 #ifdef SYSTEM_NAME_Linux
 	string data;
+	list< string > queue;
 
-	mQueueMutex.lock();
-	
+	pthread_mutex_lock( &mQueueMutex );
+	queue.swap( mQueue );
+	pthread_mutex_unlock( &mQueueMutex );
+
 	// Overrun detection: if the queue is too big, drop entries
-	if ( mQueue.size() > MAX_QUEUE_SIZE ) {
+	if ( queue.size() > MAX_QUEUE_SIZE ) {
 		uint32_t dropped = 0;
-		while ( mQueue.size() > 0 and dropped < OVERRUN_DROP_COUNT ) {
-			mQueue.pop_front();
+		while ( queue.size() > 0 and dropped < OVERRUN_DROP_COUNT ) {
+			queue.pop_front();
 			dropped++;
 		}
-		mQueue.push_back( to_string(Board::GetTicks()) + ",BlackBox overrun: dropped " + to_string(dropped) + " entries" );
+		queue.push_back( to_string(Board::GetTicks()) + ",BlackBox overrun: dropped " + to_string(dropped) + " entries" );
 	}
-	
-	while ( mQueue.size() > 0 ) {
-		string str = mQueue.front();
-		mQueue.pop_front();
-		mQueueMutex.unlock();
+
+	for ( const string& str : queue ) {
 		data += str + "\n";
-		mQueueMutex.lock();
 	}
-	mQueueMutex.unlock();
 
 	if ( data.length() > 0 ) {
 		if ( fwrite( data.c_str(), data.length(), 1, mFile ) != data.length() ) {
