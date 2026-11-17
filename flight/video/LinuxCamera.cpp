@@ -109,17 +109,28 @@ LinuxCamera::LinuxCamera()
 	LibCameraStream* test = new LibCameraStream();
 
 	libcamera::logSetStream( test, true );
+}
 
-	if ( sCameraManager == nullptr ) {
-		sCameraManager = std::make_unique<libcamera::CameraManager>();
-		sCameraManager->start();
 
-		if ( sCameraManager->cameras().empty() ) {
-			gError() << "No camera found on this system";
-			sCameraManager->stop();
-			return;
-		}
+LinuxCamera::~LinuxCamera()
+{
+	fDebug();
+}
+
+
+void LinuxCamera::startCameraManager()
+{
+	if ( sCameraManager != nullptr ) {
+		return;
 	}
+
+	if ( mTuningFile.length() > 0 ) {
+		gDebug() << "libcamera tuning file : " << mTuningFile;
+		setenv( "LIBCAMERA_RPI_TUNING_FILE", mTuningFile.c_str(), 1 );
+	}
+
+	sCameraManager = std::make_unique<libcamera::CameraManager>();
+	sCameraManager->start();
 
 	gDebug() << "libcamera available cameras :";
 	for ( auto const& camera : sCameraManager->cameras() ) {
@@ -145,12 +156,6 @@ LinuxCamera::LinuxCamera()
 		}
 		gDebug() << "    " << name << " (" << camera->id() << ")";
 	}
-}
-
-
-LinuxCamera::~LinuxCamera()
-{
-	fDebug();
 }
 
 
@@ -192,6 +197,7 @@ void LinuxCamera::Start()
 {
 	fDebug();
 	Camera::Start();
+	startCameraManager();
 
 	if ( sCameraManager->cameras().size() == 0 ) {
 		gError() << "No camera detected !";
@@ -279,9 +285,7 @@ void LinuxCamera::Start()
 		gDebug() << "Validated still configuration is: " << mStillStreamConfiguration->toString();
 	}
 
-	if ( mHDR ) {
-		setHDR( mHDR, true );
-	}
+	setHDR( mHDR, true );
 
 	mCamera->configure( mCameraConfiguration.get() );
 	if ( mVideoStreamConfiguration ) {
@@ -441,6 +445,7 @@ void LinuxCamera::requestComplete( libcamera::Request* request )
 		mExposureTime = *metadata.get( libcamera::controls::ExposureTime );
 		mAwbGains = *metadata.get( libcamera::controls::ColourGains );
 		mColorTemperature = *metadata.get( libcamera::controls::ColourTemperature );
+
 		/*
 		gDebug() << "Framerate: " << mCurrentFramerate;
 		gDebug() << "Exposure time: " << mExposureTime;

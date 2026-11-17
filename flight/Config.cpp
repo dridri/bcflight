@@ -335,6 +335,9 @@ void Config::Reload()
 			}
 			return ret;
 		}
+		if ( key == "ticks" ) {
+			return LuaValue( (double)Board::GetTicks() );
+		}
 		return LuaValue("");
 	} );
 

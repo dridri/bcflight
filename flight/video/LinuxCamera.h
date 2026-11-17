@@ -56,7 +56,10 @@ public:
 	virtual LuaValue infos();
 
 protected:
+	void startCameraManager();
+
 	bool mLivePreview;
+	LUA_PROPERTY("tuning_file") std::string mTuningFile;
 //	_LUA_PROPERTY("sensor_mode") int32_t mSensorMode;
 	LUA_PROPERTY("width") int32_t mWidth;
 	LUA_PROPERTY("height") int32_t mHeight;

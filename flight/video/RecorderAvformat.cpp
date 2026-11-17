@@ -197,8 +197,8 @@ void RecorderAvformat::Start()
 			track->stream = avformat_new_stream( mOutputContext, nullptr );
 			track->stream->id = mOutputContext->nb_streams - 1;
 			track->stream->time_base = (AVRational){ 1, 1000000 };
-			// track->stream->avg_frame_rate = (AVRational){ 30, 1 };
-			track->stream->r_frame_rate = (AVRational){ 30, 1 };
+			track->stream->avg_frame_rate = (AVRational){ (int)track->average_fps, 1 };
+			track->stream->r_frame_rate = (AVRational){ (int)track->average_fps, 1 };
 			track->stream->start_time = 0;
 			track->stream->codecpar->codec_id = std::string(track->format) == "h264" ? AV_CODEC_ID_H264 : AV_CODEC_ID_MJPEG;
 			track->stream->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
@@ -351,6 +351,8 @@ void RecorderAvformat::Stop()
 	mOutputContext = nullptr;
 	for ( auto* track : mTracks ) {
 		track->stream = nullptr;
+		track->start_sample_time_us = 0;
+		track->last_sample_time_us = 0;
 	}
 	fclose( mOutputFile );
 	mOutputFile = nullptr;
