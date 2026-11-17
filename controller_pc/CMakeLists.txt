@@ -87,6 +87,7 @@ add_executable( controller_pc
 				ui/HStatusBar.cpp
 				ui/resources.qrc
 				MainWindow.cpp
+				ESCTab.cpp
 				BlackBox.cpp
 				VideoEditor.cpp
 				ui/VideoViewer.cpp

@@ -42,6 +42,7 @@ extern "C" {
 #include "MainWindow.h"
 #include "ControllerPC.h"
 #include "Controller.h"
+#include "ESCTab.h"
 #include "ui_mainWindow.h"
 #include "qcustomplot.h"
 #include "ui/HStatusBar.h"
@@ -110,6 +111,7 @@ MainWindow::MainWindow()
 		mControllerMonitor = new ControllerMonitor( mController );
 		connect( mControllerMonitor, SIGNAL( connected() ), this, SLOT( connected() ) );
 		mControllerMonitor->start();
+		ui->tabWidget->addTab( new ESCTab( mController ), "ESC" );
 	}
 
 	mUpdateTimer = new QTimer();
