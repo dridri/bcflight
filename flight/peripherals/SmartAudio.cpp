@@ -77,6 +77,17 @@ void SmartAudio::Connect()
 }
 
 
+static GPIO::Mode uartTxMode( uint8_t pin )
+{
+	switch ( pin ) {
+		case 14: return GPIO::Alt0;
+		case 32: return GPIO::Alt3;
+		case 36: return GPIO::Alt2;
+		default: return GPIO::Alt4;
+	}
+}
+
+
 int SmartAudio::SendCommand( uint8_t cmd_code, const uint8_t* data, const uint8_t datalen )
 {
 	uint64_t tick = Board::GetTicks();
@@ -99,7 +110,7 @@ int SmartAudio::SendCommand( uint8_t cmd_code, const uint8_t* data, const uint8_
 
 	// Enter TX mode
 	mBus->setStopBits( mTXStopBits );
-	GPIO::setMode( mTXPin, GPIO::Alt4 );
+	GPIO::setMode( mTXPin, uartTxMode( mTXPin ) );
 
 	// Send bytes
 	ret = mBus->Write( command, 1 + sizeof(SmartAudioCommand) + datalen + 1 );
@@ -184,6 +195,14 @@ int SmartAudio::UpdateInternal()
 			powers.push_back( power );
 		}
 		mPowerTable = powers;
+		uint8_t powerDbm = ((uint8_t*)resp)[9];
+		gDebug() << "    current power : " << (int)powerDbm << "dBm";
+		for ( uint8_t i = 0; i < mPowerTable.size(); i++ ) {
+			if ( mPowerTable[i] == powerDbm ) {
+				mPower = i;
+				break;
+			}
+		}
 	}
 
 	gDebug() << "SmartAudio Update :";
@@ -227,14 +246,8 @@ void SmartAudio::setFrequency( uint16_t frequency )
 		gWarning() << "Setting frequency failed, no response from VTX";
 		return;
 	}
-	uint8_t* response = response_buffer;
-	while ( *response == 0x00 and response < response_buffer + 64 ) {
-		response++;
-	}
 
-	mFrequency = ( response[4] << 8 ) + response[5];
-	mChannel = channelFromFrequency( mFrequency );
-	mBand = mChannel / 8;
+	Update();
 
 	gDebug() << "VTX frequency now set to " << (int)mFrequency;
 	gDebug() << "VTX band now set to : " << vtxBandsFrequencies[mBand].name << " (" << (int)mBand << ")";
@@ -247,6 +260,13 @@ void SmartAudio::setPower( uint8_t power )
 	fDebug( (int)power );
 
 	uint8_t data[1] = { power };
+	if ( mVersion >= 2 ) {
+		if ( power >= mPowerTable.size() ) {
+			gWarning() << "VTX power index " << (int)power << " out of power table";
+			return;
+		}
+		data[0] = 0x80 | mPowerTable[power];
+	}
 	SendCommand( CMD_SET_POWER, data, 1 );
 
 	uint8_t response_buffer[ 64 ] = { 0 };
@@ -255,12 +275,8 @@ void SmartAudio::setPower( uint8_t power )
 		gWarning() << "Setting power failed, no response from VTX";
 		return;
 	}
-	uint8_t* response = response_buffer;
-	while ( *response == 0x00 and response < response_buffer + 64 ) {
-		response++;
-	}
 
-	mPower = response[4];
+	Update();
 
 	if ( mPower < mPowerTable.size() ) {
 		gDebug() << "VTX power now set to " << (int)mPowerTable[mPower] << " dBm";
@@ -282,14 +298,8 @@ void SmartAudio::setChannel( uint8_t channel )
 		gWarning() << "Setting channel failed, no response from VTX";
 		return;
 	}
-	uint8_t* response = response_buffer;
-	while ( *response == 0x00 and response < response_buffer + 64 ) {
-		response++;
-	}
 
-	mChannel = response[4];
-	mBand = mChannel / 8;
-	mFrequency = vtxBandsFrequencies[mBand].frequencies[mChannel % 8];
+	Update();
 
 	gDebug() << "VTX channel now set to " << (int)mChannel;
 	gDebug() << "VTX band now set to : " << vtxBandsFrequencies[mBand].name << " (" << (int)mBand << ")";
@@ -310,14 +320,8 @@ void SmartAudio::setMode( uint8_t mode )
 		gWarning() << "Setting mode failed, no response from VTX";
 		return;
 	}
-	uint8_t* response = response_buffer;
-	while ( *response == 0x00 and response < response_buffer + 64 ) {
-		response++;
-	}
 
-	mode = response[4];
-
-	gDebug() << "VTX mode now set to " << (int)mode;
+	Update();
 }
 
 
