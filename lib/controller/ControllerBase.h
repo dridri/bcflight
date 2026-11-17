@@ -224,6 +224,14 @@ public:
 		VTX_SET_POWER = 0x2002,
 		VTX_SET_CHANNEL = 0x2003,
 
+		// ESC programming (service mode)
+		ESC_PROG_START = 0x2010,
+		ESC_PROG_STATUS = 0x2011,
+		ESC_PROG_READ = 0x2012,
+		ESC_PROG_SET = 0x2013,
+		ESC_PROG_WRITE = 0x2014,
+		ESC_PROG_END = 0x2015,
+
 		// Errors - 0x7xxx
 		// Hardware errors - 0x71xx
 		// Host system errors - 0x72xx

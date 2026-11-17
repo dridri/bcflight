@@ -115,6 +115,13 @@ map< ControllerBase::Cmd, string > ControllerBase::mCommandsNames = {
 	{ ControllerBase::VTX_GET_SETTINGS, "VTX get settings" },
 	{ ControllerBase::VTX_SET_POWER, "VTX set power" },
 	{ ControllerBase::VTX_SET_CHANNEL, "VTX set channel" },
+	// ESC programming
+	{ ControllerBase::ESC_PROG_START, "ESC programming start" },
+	{ ControllerBase::ESC_PROG_STATUS, "ESC programming status" },
+	{ ControllerBase::ESC_PROG_READ, "ESC programming read" },
+	{ ControllerBase::ESC_PROG_SET, "ESC programming set" },
+	{ ControllerBase::ESC_PROG_WRITE, "ESC programming write" },
+	{ ControllerBase::ESC_PROG_END, "ESC programming end" },
 	// Testing
 	{ ControllerBase::MOTOR_TEST, "Motor test" },
 	{ ControllerBase::MOTORS_BEEP, "Motors beep" },

@@ -42,6 +42,8 @@
 #include <fake_sensors/FakeAccelerometer.h>
 #include <fake_sensors/FakeGyroscope.h>
 #include <Servo.h>
+#include <Motor.h>
+#include <ESC.h>
 #include <Stabilizer.h>
 #include <Frame.h>
 #include <Camera.h>
@@ -149,6 +151,10 @@ Main::Main( int ac, char** av )
 	mCamera = mConfig->Object<Camera>( "camera" );
 	mMicrophone = mConfig->Object<Microphone>( "microphone" );
 	mHUD = mConfig->Object<HUD>( "hud" );
+	if ( mConfig->Boolean( "esc_info", false ) ) {
+		ESCInfo();
+		exit( 0 );
+	}
 	if ( mFrame ) {
 		mFrame->WarmUp();
 	}
@@ -214,6 +220,11 @@ const bool Main::ready() const
 bool Main::StabilizerThreadRun()
 {
 #ifdef BUILD_stabilizer
+	if ( ESCServiceRun() ) {
+		mTicks = mBoard->GetTicks();
+		return true;
+	}
+
 	uint64_t tick = mBoard->GetTicks();
 	float dt = ((float)( tick - mTicks ) ) / 1000000.0f;
 	mDtMax = std::max( mDtMax, tick - mTicks );
@@ -267,6 +278,66 @@ bool Main::StabilizerThreadRun()
 
 Main::~Main()
 {
+}
+
+
+bool Main::ESCServiceRun()
+{
+	bool active = false;
+	bool busy = false;
+	for ( Motor* motor : Motor::instances() ) {
+		if ( motor->esc() and motor->esc()->inService() ) {
+			active = true;
+			busy |= motor->ServiceProcess();
+		}
+	}
+	if ( active and not busy ) {
+		usleep( 10 * 1000 );
+	}
+	return active;
+}
+
+
+void Main::ESCInfo()
+{
+	const int num = mConfig->Integer( "esc_num", -1 );
+	const int set_id = mConfig->Integer( "esc_set_id", 0 );
+	const int set_value = mConfig->Integer( "esc_set_value", 0 );
+
+	int i = -1;
+	for ( Motor* motor : Motor::instances() ) {
+		i++;
+		if ( num >= 0 and i != num ) {
+			continue;
+		}
+		ESC* esc = motor->esc();
+		if ( not esc ) {
+			gInfo() << "Motor " << i << " : no ESC configuration support";
+			continue;
+		}
+		motor->Disable();
+		bool ok = esc->Enter();
+		gInfo() << "Motor " << i << " : " << ( ok ? "" : "[error] " ) << esc->firmware();
+		if ( ok and set_id > 0 ) {
+			ok = esc->Set( set_id, set_value );
+			gInfo() << "Motor " << i << " : set " << set_id << " to " << set_value << ( ok ? "" : " FAILED" );
+		}
+		if ( ok ) {
+			ok = esc->Write();
+			gInfo() << "Motor " << i << " : write " << ( ok ? "ok" : "FAILED" );
+		}
+		for ( const ESC::Setting& s : esc->Read() ) {
+			const ESCSettings::Definition* def = ESCSettings::definition( s.id );
+			const int decimals = def ? def->decimals : 0;
+			auto fmt = [decimals]( int32_t v ) {
+				char str[32];
+				snprintf( str, sizeof(str), "%.*f", decimals, (double)v / pow( 10.0, decimals ) );
+				return string( str );
+			};
+			gInfo() << "    " << s.id << " " << ( def ? def->name : "" ) << " = " << fmt( s.value ) << " " << ( def ? def->unit : "" ) << " [" << fmt( s.min ) << ", " << fmt( s.max ) << "]";
+		}
+		esc->Exit();
+	}
 }
 
 

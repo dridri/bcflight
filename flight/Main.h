@@ -72,6 +72,8 @@ public:
 private:
 	int flight_register();
 	void DetectDevices();
+	void ESCInfo();
+	bool ESCServiceRun();
 	bool StabilizerThreadRun();
 
 	static Main* mInstance;

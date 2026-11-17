@@ -33,6 +33,8 @@
 #include <Frame.h>
 #include "video/Camera.h"
 #include "peripherals/SmartAudio.h"
+#include "peripherals/ESC.h"
+#include <Motor.h>
 #include <DynamicNotchFilter.h>
 #include <FilterChain.h>
 
@@ -47,6 +49,7 @@ Controller::Controller()
 	, Thread( "controller" )
 	, mMain( Main::instance() )
 	, mTimedOut( false )
+	, mESCProgMask( 0 )
 // 	, mArmed( false )
 	, mPing( 0 )
 // 	, mRPY( Vector3f() )
@@ -272,6 +275,45 @@ void Controller::Disarm() {
 }
 
 
+std::vector< ESC* > Controller::ESCProgSelection() const
+{
+	std::vector< ESC* > ret;
+	vector< Motor* >* motors = mMain->frame() ? mMain->frame()->motors() : nullptr;
+	if ( motors ) {
+		for ( uint32_t i = 0; i < motors->size() and i < 8; i++ ) {
+			if ( ( mESCProgMask & ( 1 << i ) ) and (*motors)[i]->esc() ) {
+				ret.push_back( (*motors)[i]->esc() );
+			}
+		}
+	}
+	return ret;
+}
+
+
+ESCSettings::State Controller::ESCProgState() const
+{
+	static const ESCSettings::State priority[] = { ESC::Error, ESC::Exiting, ESC::Writing, ESC::Entering, ESC::Ready };
+	std::vector< ESC* > escs = ESCProgSelection();
+	for ( ESCSettings::State state : priority ) {
+		if ( std::any_of( escs.begin(), escs.end(), [state]( ESC* esc ) { return esc->state() == state; } ) ) {
+			return state;
+		}
+	}
+	return ESC::Idle;
+}
+
+
+bool Controller::ESCInService() const
+{
+	for ( Motor* motor : Motor::instances() ) {
+		if ( motor->esc() and motor->esc()->inService() ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
 bool Controller::run()
 {
 	char stmp[64];
@@ -482,7 +524,7 @@ bool Controller::run()
 				}
 				Controls controls = { 0, 0, 0, 0, 0, 0, 0, 0 };
 				if ( command.Read( (uint8_t*)&controls, sizeof(controls) ) == sizeof(controls) ) {
-					if ( controls.arm and not mMain->stabilizer()->armed() and mMain->imu()->state() == IMU::Running ) {
+					if ( controls.arm and not mMain->stabilizer()->armed() and mMain->imu()->state() == IMU::Running and not ESCInService() ) {
 						Arm();
 						mMain->stabilizer()->Arm();
 						mMain->blackbox()->Enqueue( "Controller:armed", mMain->stabilizer()->armed() ? "true" : "false" );
@@ -1269,6 +1311,127 @@ bool Controller::run()
 				} else {
 					response.WriteString( "[unknown]" );
 				}
+				do_response = true;
+				break;
+			}
+
+			case ESC_PROG_START : {
+				uint8_t num = command.ReadU8();
+				vector< Motor* >* motors = mMain->frame() ? mMain->frame()->motors() : nullptr;
+				if ( not acknowledged and motors and not mMain->stabilizer()->armed() and not mMain->frame()->armed() and ESCProgState() == ESC::Idle ) {
+					mESCProgMask = 0;
+					for ( uint32_t i = 0; i < motors->size() and i < 8; i++ ) {
+						if ( ( num == 0xFF or num == i ) and (*motors)[i]->esc() ) {
+							mESCProgMask |= ( 1 << i );
+							(*motors)[i]->esc()->RequestEnter();
+						}
+					}
+					gDebug() << "ESC_PROG_START : mask " << (int)mESCProgMask;
+				}
+				response.WriteU8( ESCProgState() );
+				do_response = true;
+				break;
+			}
+			case ESC_PROG_STATUS : {
+				vector< Motor* >* motors = mMain->frame() ? mMain->frame()->motors() : nullptr;
+				ESC* first = nullptr;
+				std::vector< ESC::Setting > reference;
+				uint8_t available = 0;
+				uint8_t ready = 0;
+				bool differs = false;
+				for ( uint32_t i = 0; motors and i < motors->size() and i < 8; i++ ) {
+					if ( (*motors)[i]->esc() ) {
+						available |= ( 1 << i );
+					}
+					ESC* esc = ( mESCProgMask & ( 1 << i ) ) ? (*motors)[i]->esc() : nullptr;
+					if ( not esc ) {
+						continue;
+					}
+					esc->KeepAlive();
+					if ( esc->state() != ESC::Ready ) {
+						continue;
+					}
+					ready |= ( 1 << i );
+					std::vector< ESC::Setting > settings = esc->Read();
+					if ( not first ) {
+						first = esc;
+						reference = settings;
+					} else {
+						differs |= ( settings.size() != reference.size() ) or not std::equal( settings.begin(), settings.end(), reference.begin(), []( const ESC::Setting& a, const ESC::Setting& b ) { return a.id == b.id and a.value == b.value; } );
+					}
+				}
+				response.WriteU8( ESCProgState() );
+				response.WriteU8( available );
+				response.WriteU8( mESCProgMask );
+				response.WriteU8( ready );
+				response.WriteU8( differs );
+				response.WriteU8( reference.size() );
+				response.WriteString( first ? first->firmware() : "" );
+				do_response = true;
+				break;
+			}
+			case ESC_PROG_READ : {
+				uint8_t page = command.ReadU8();
+				std::vector< ESC::Setting > settings;
+				for ( ESC* esc : ESCProgSelection() ) {
+					esc->KeepAlive();
+					if ( settings.empty() and esc->state() == ESC::Ready ) {
+						settings = esc->Read();
+					}
+				}
+				const uint32_t start = std::min( (uint32_t)page * ESCSettings::PageSize, (uint32_t)settings.size() );
+				const uint32_t count = std::min( (uint32_t)ESCSettings::PageSize, (uint32_t)settings.size() - start );
+				response.WriteU8( page );
+				response.WriteU8( count );
+				for ( uint32_t i = start; i < start + count; i++ ) {
+					response.WriteU16( settings[i].id );
+					response.WriteU32( (uint32_t)settings[i].value );
+					response.WriteU32( (uint32_t)settings[i].min );
+					response.WriteU32( (uint32_t)settings[i].max );
+				}
+				do_response = true;
+				break;
+			}
+			case ESC_PROG_SET : {
+				uint16_t id = command.ReadU16();
+				int32_t value = (int32_t)command.ReadU32();
+				std::vector< ESC* > escs = ESCProgSelection();
+				bool ok = ( ESCProgState() == ESC::Ready and not escs.empty() );
+				int32_t readback = 0;
+				for ( ESC* esc : escs ) {
+					esc->KeepAlive();
+					ok = ok and esc->Set( id, value );
+				}
+				if ( not escs.empty() ) {
+					for ( const ESC::Setting& s : escs[0]->Read() ) {
+						if ( s.id == id ) {
+							readback = s.value;
+						}
+					}
+				}
+				response.WriteU16( id );
+				response.WriteU8( ok );
+				response.WriteU32( (uint32_t)readback );
+				do_response = true;
+				break;
+			}
+			case ESC_PROG_WRITE : {
+				if ( not acknowledged and ESCProgState() == ESC::Ready ) {
+					for ( ESC* esc : ESCProgSelection() ) {
+						esc->RequestWrite();
+					}
+				}
+				response.WriteU8( ESCProgState() );
+				do_response = true;
+				break;
+			}
+			case ESC_PROG_END : {
+				if ( not acknowledged ) {
+					for ( ESC* esc : ESCProgSelection() ) {
+						esc->RequestExit();
+					}
+				}
+				response.WriteU8( ESCProgState() );
 				do_response = true;
 				break;
 			}

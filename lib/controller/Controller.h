@@ -22,10 +22,14 @@
 #include <unistd.h>
 #include <mutex>
 #include <list>
+#include <vector>
+#include <atomic>
+#include <functional>
 
 #include "Link.h"
 #include "Thread.h"
 #include "ControllerBase.h"
+#include "ESCSettings.h"
 
 #define DECL_RO_VAR( type, n1, n2 ) \
 	public: const type& n2() const { return m##n1; } \
@@ -114,6 +118,23 @@ public:
 	void VTXSetPower( uint8_t power );
 	void VTXSetChannel( uint8_t channel );
 
+	typedef struct {
+		ESCSettings::State state;
+		uint8_t available;
+		uint8_t selected;
+		uint8_t ready;
+		bool differs;
+		uint8_t count;
+		string firmware;
+	} ESCProgStatus;
+	// esc : motor index, 0xFF for all of them
+	ESCSettings::State ESCProgStart( uint8_t esc = 0xFF );
+	ESCProgStatus ESCProgGetStatus();
+	bool ESCProgRead( vector< ESCSettings::Setting >* settings );
+	bool ESCProgSet( uint16_t id, int32_t value, int32_t* readback = nullptr );
+	ESCSettings::State ESCProgWrite();
+	ESCSettings::State ESCProgEnd();
+
 	DECL_RO_VAR( uint32_t, Ping, ping );
 	DECL_RO_VAR( bool, Calibrated, calibrated );
 	DECL_RO_VAR( bool, Calibrating, calibrating );
@@ -188,6 +209,7 @@ protected:
 
 	void LockTX();
 	void UnlockTX();
+	bool ESCProgRequest( Cmd cmd, const std::function<void(Packet*)>& args = nullptr );
 
 	uint32_t mUpdateFrequency;
 
@@ -228,6 +250,15 @@ protected:
 	CameraLensShaderColor mCameraLensShaderR;
 	CameraLensShaderColor mCameraLensShaderG;
 	CameraLensShaderColor mCameraLensShaderB;
+
+	std::atomic<uint16_t> mESCProgReply;
+	std::mutex mESCProgMutex;
+	ESCSettings::State mESCProgState;
+	ESCProgStatus mESCProgStatus;
+	uint8_t mESCProgPage;
+	vector< ESCSettings::Setting > mESCProgPageSettings;
+	bool mESCProgSetOk;
+	int32_t mESCProgSetValue;
 
 	float mAcceleration;
 	list< vec4 > mRPYHistory;

@@ -30,6 +30,7 @@
 using namespace STD;
 
 class Config;
+class ESC;
 
 class Motor
 {
@@ -44,6 +45,8 @@ public:
 	LUA_EXPORT virtual void Disarm() = 0;
 	LUA_EXPORT virtual void Disable() = 0;
 	LUA_EXPORT virtual void Beep( uint8_t beepMode = 0 ) {};
+	virtual ESC* esc() { return nullptr; }
+	virtual bool ServiceProcess() { return false; }
 
 	virtual string toString() { return "Motor"; }
 

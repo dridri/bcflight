@@ -83,6 +83,12 @@ Controller::Controller( Link* link, bool spectate )
 {
 	mMode = Rate;
 	memset( mSwitches, 0, sizeof( mSwitches ) );
+	mESCProgReply = 0;
+	mESCProgState = ESCSettings::Unknown;
+	mESCProgStatus = { ESCSettings::Unknown, 0, 0, 0, false, 0, "" };
+	mESCProgPage = 0;
+	mESCProgSetOk = false;
+	mESCProgSetValue = 0;
 
 	memset( &mRollPID, 0, sizeof(mRollPID) );
 	memset( &mPitchPID, 0, sizeof(mPitchPID) );
@@ -921,6 +927,51 @@ bool Controller::RxRun()
 			case VTX_SET_CHANNEL : {
 				mVTXChannel = int8_t(telemetry.ReadU8());
 				mVTXFrequency = int16_t(telemetry.ReadU16());
+				break;
+			}
+
+			case ESC_PROG_START :
+			case ESC_PROG_WRITE :
+			case ESC_PROG_END : {
+				mESCProgState = (ESCSettings::State)telemetry.ReadU8();
+				mESCProgReply = cmd;
+				break;
+			}
+			case ESC_PROG_STATUS : {
+				ESCProgStatus status;
+				status.state = (ESCSettings::State)telemetry.ReadU8();
+				status.available = telemetry.ReadU8();
+				status.selected = telemetry.ReadU8();
+				status.ready = telemetry.ReadU8();
+				status.differs = telemetry.ReadU8() != 0;
+				status.count = telemetry.ReadU8();
+				status.firmware = telemetry.ReadString();
+				mESCProgStatus = status;
+				mESCProgState = status.state;
+				mESCProgReply = cmd;
+				break;
+			}
+			case ESC_PROG_READ : {
+				std::lock_guard< std::mutex > lock( mESCProgMutex );
+				mESCProgPage = telemetry.ReadU8();
+				uint8_t count = telemetry.ReadU8();
+				mESCProgPageSettings.clear();
+				for ( uint8_t i = 0; i < count; i++ ) {
+					ESCSettings::Setting s;
+					s.id = telemetry.ReadU16();
+					s.value = (int32_t)telemetry.ReadU32();
+					s.min = (int32_t)telemetry.ReadU32();
+					s.max = (int32_t)telemetry.ReadU32();
+					mESCProgPageSettings.push_back( s );
+				}
+				mESCProgReply = cmd;
+				break;
+			}
+			case ESC_PROG_SET : {
+				telemetry.ReadU16();
+				mESCProgSetOk = telemetry.ReadU8() != 0;
+				mESCProgSetValue = (int32_t)telemetry.ReadU32();
+				mESCProgReply = cmd;
 				break;
 			}
 
@@ -1917,6 +1968,115 @@ void Controller::VTXSetPower( uint8_t power )
 	mXferMutex.unlock();
 
 	mPauseControls = false;
+}
+
+
+bool Controller::ESCProgRequest( Cmd cmd, const std::function<void(Packet*)>& args )
+{
+	mPauseControls = true;
+	mXferMutex.lock();
+
+	uint16_t ack = ( mTXAckID = ( ( mTXAckID + 1 ) % 0x7F ) );
+	mESCProgReply = 0;
+	uint32_t retry = 0;
+	do {
+		mTxFrame.WriteU16( ACK_ID | ack );
+		mTxFrame.WriteU16( cmd );
+		if ( args ) {
+			args( &mTxFrame );
+		}
+		mLink->Write( &mTxFrame );
+		mTxFrame = Packet();
+		for ( uint32_t i = 0; i < 25 and mESCProgReply != cmd; i++ ) {
+			usleep( 5 * 1000 );
+		}
+		retry++;
+	} while ( retry < 16 and mESCProgReply != cmd );
+
+	mXferMutex.unlock();
+	mPauseControls = false;
+
+	if ( mESCProgReply != cmd ) {
+		gDebug() << "No answer to " << mCommandsNames[cmd];
+		return false;
+	}
+	return true;
+}
+
+
+ESCSettings::State Controller::ESCProgStart( uint8_t esc )
+{
+	if ( not ESCProgRequest( ESC_PROG_START, [esc]( Packet* p ) { p->WriteU8( esc ); } ) ) {
+		return ESCSettings::Unknown;
+	}
+	return mESCProgState;
+}
+
+
+Controller::ESCProgStatus Controller::ESCProgGetStatus()
+{
+	if ( not ESCProgRequest( ESC_PROG_STATUS ) ) {
+		return { ESCSettings::Unknown, 0, 0, 0, false, 0, "" };
+	}
+	return mESCProgStatus;
+}
+
+
+bool Controller::ESCProgRead( vector< ESCSettings::Setting >* settings )
+{
+	ESCProgStatus status = ESCProgGetStatus();
+	if ( status.state != ESCSettings::Ready ) {
+		return false;
+	}
+
+	settings->clear();
+	const uint8_t pages = ( status.count + ESCSettings::PageSize - 1 ) / ESCSettings::PageSize;
+	for ( uint8_t page = 0; page < pages; page++ ) {
+		// A late answer to the previous page can be received first
+		bool ok = false;
+		for ( uint32_t retry = 0; retry < 3 and not ok; retry++ ) {
+			if ( ESCProgRequest( ESC_PROG_READ, [page]( Packet* p ) { p->WriteU8( page ); } ) ) {
+				std::lock_guard< std::mutex > lock( mESCProgMutex );
+				if ( ( ok = ( mESCProgPage == page ) ) ) {
+					settings->insert( settings->end(), mESCProgPageSettings.begin(), mESCProgPageSettings.end() );
+				}
+			}
+		}
+		if ( not ok ) {
+			return false;
+		}
+	}
+	return settings->size() == status.count;
+}
+
+
+bool Controller::ESCProgSet( uint16_t id, int32_t value, int32_t* readback )
+{
+	if ( not ESCProgRequest( ESC_PROG_SET, [id, value]( Packet* p ) { p->WriteU16( id ); p->WriteU32( (uint32_t)value ); } ) ) {
+		return false;
+	}
+	if ( readback ) {
+		*readback = mESCProgSetValue;
+	}
+	return mESCProgSetOk;
+}
+
+
+ESCSettings::State Controller::ESCProgWrite()
+{
+	if ( not ESCProgRequest( ESC_PROG_WRITE ) ) {
+		return ESCSettings::Unknown;
+	}
+	return mESCProgState;
+}
+
+
+ESCSettings::State Controller::ESCProgEnd()
+{
+	if ( not ESCProgRequest( ESC_PROG_END ) ) {
+		return ESCSettings::Unknown;
+	}
+	return mESCProgState;
 }
 
 

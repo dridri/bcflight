@@ -25,7 +25,10 @@
 #include <Thread.h>
 #include "Vector.h"
 #include "ControllerBase.h"
+#include "ESCSettings.h"
 #include "Lua.h"
+
+class ESC;
 
 using namespace STD;
 
@@ -65,12 +68,16 @@ protected:
 	float setPitch( float value, bool raw = false, float dt = 1.0f / 100.0f );
 	float setYaw( float value, bool raw = false, float dt = 1.0f / 100.0f );
 	float setThrust( float value, bool raw = false );
+	std::vector< ESC* > ESCProgSelection() const;
+	ESCSettings::State ESCProgState() const;
+	bool ESCInService() const;
 	Main* mMain;
 	Link* mClientLink;
 #ifdef SYSTEM_NAME_Linux
 	mutex mSendMutex;
 #endif
 	bool mTimedOut;
+	uint8_t mESCProgMask;
 //	bool mArmed;
 	uint32_t mPing;
 	LUA_PROPERTY("expo") Vector4f mExpo;
