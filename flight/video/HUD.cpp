@@ -265,7 +265,7 @@ void HUD::PrintText( int32_t x, int32_t y, const std::string& text, uint32_t col
 	Vector4f color = Vector4f( (float)( color_ & 0xFF ) / 256.0f, (float)( ( color_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( color_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( color_ >> 24 ) & 0xFF ) / 256.0f );
 	Vector4f outlineColor = Vector4f( (float)( outlineColor_ & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 24 ) & 0xFF ) / 256.0f );
 	Vector4f shadowColor = Vector4f( (float)( shadowColor_ & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 24 ) & 0xFF ) / 256.0f );
-	mRendererHUD->RenderText( x, y, text, color, 1.0f, (RendererHUD::TextAlignment)halign, (RendererHUD::TextAlignment)valign, outlineColor, shadowColor );
+	mRendererHUD->RenderText( x, y, text, color, mRendererHUD->defaultFont()->swScale(), (RendererHUD::TextAlignment)halign, (RendererHUD::TextAlignment)valign, outlineColor, shadowColor );
 }
 
 
@@ -274,15 +274,16 @@ void HUD::PrintTextFont( Font* font, int32_t x, int32_t y, const std::string& te
 	Vector4f color = Vector4f( (float)( color_ & 0xFF ) / 256.0f, (float)( ( color_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( color_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( color_ >> 24 ) & 0xFF ) / 256.0f );
 	Vector4f outlineColor = Vector4f( (float)( outlineColor_ & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( outlineColor_ >> 24 ) & 0xFF ) / 256.0f );
 	Vector4f shadowColor = Vector4f( (float)( shadowColor_ & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 8 ) & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 16 ) & 0xFF ) / 256.0f, (float)( ( shadowColor_ >> 24 ) & 0xFF ) / 256.0f );
-	mRendererHUD->RenderText( font, x, y, text, color, 1.0f, (RendererHUD::TextAlignment)halign, (RendererHUD::TextAlignment)valign, outlineColor, shadowColor );
+	mRendererHUD->RenderText( font, x, y, text, color, font->swScale(), (RendererHUD::TextAlignment)halign, (RendererHUD::TextAlignment)valign, outlineColor, shadowColor );
 }
 
 
-Font* HUD::LoadFont( const std::string& path, uint32_t pixelSize )
+Font* HUD::LoadFont( const std::string& path, uint32_t pixelSize, float swScale )
 {
 	Font* font = nullptr;
-	mGLContext->runOnGLThread( [this, &font, path, pixelSize]() {
+	mGLContext->runOnGLThread( [this, &font, path, pixelSize, swScale]() {
 		font = mRendererHUD->loadFont( path, pixelSize );
+		font->setSwScale( swScale );
 	}, true );
 	return font;
 }

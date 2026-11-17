@@ -19,7 +19,8 @@ static uint32_t nextPow2( uint32_t n ) {
 }
 
 Font::Font()
-	: mLineHeight( 0 )
+	: mSwScale( 1.0f )
+	, mLineHeight( 0 )
 	, mAtlasSize( 0 )
 	, mBlurRadius( 0 )
 	, mGLTextureID( 0 )
@@ -170,6 +171,12 @@ Font::Font( const std::string& ttfPath, uint32_t pixelSize )
 */
 	FT_Done_Face( face );
 	FT_Done_FreeType( library );
+}
+
+
+void Font::setSwScale( float scale )
+{
+	mSwScale = scale;
 }
 
 

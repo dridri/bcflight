@@ -19,6 +19,8 @@ public:
 
 	~Font();
 
+	void setSwScale( float scale );
+
 	// Upload atlas to GL and build character VBO. Must be called on the GL thread.
 	// spaceAdvance: override advance for space character (0 = auto-computed)
 	void uploadGL( uint32_t spaceAdvance = 0 );
@@ -26,6 +28,7 @@ public:
 	// GL handles (valid after uploadGL)
 	uint32_t glTextureID() const { return mGLTextureID; }
 	uint32_t glVBO()       const { return mGLVBO; }
+	float   swScale()     const { return mSwScale; }
 
 	// Per-character advance (pixels), public for direct access
 	int adv[256];
@@ -42,6 +45,7 @@ private:
 	Font();
 
 	// Atlas CPU data
+	float mSwScale;
 	int                   mLineHeight;
 	uint32_t              mAtlasSize;
 	std::vector<uint32_t> mAtlasData;

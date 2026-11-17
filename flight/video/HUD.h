@@ -37,7 +37,7 @@ public:
 	// Sync GL calls
 	LUA_EXPORT void PrintText( int32_t x, int32_t y, const std::string& text, uint32_t color = 0xFFFFFFFF, HUD::TextAlignment halign = HUD::TextAlignment::START, HUD::TextAlignment valign = HUD::TextAlignment::START, uint32_t outlineColor_ = 0x00000000, uint32_t shadowColor_ = 0x00000000 );
 	LUA_EXPORT void PrintTextFont( Font* font, int32_t x, int32_t y, const std::string& text, uint32_t color = 0xFFFFFFFF, HUD::TextAlignment halign = HUD::TextAlignment::START, HUD::TextAlignment valign = HUD::TextAlignment::START, uint32_t outlineColor_ = 0x00000000, uint32_t shadowColor_ = 0x00000000 );
-	LUA_EXPORT Font* LoadFont( const std::string& path, uint32_t pixelSize );
+	LUA_EXPORT Font* LoadFont( const std::string& path, uint32_t pixelSize, float swScale = 1.0f );
 	LUA_EXPORT void RenderRoundedRect( int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t radius, uint32_t bgColor, uint32_t strokeWidth = 0, uint32_t strokeColor = 0 );
 	LUA_EXPORT void RenderGauge( float cx, float cy, float radius, float inner_ratio, float angle_start, float angle_span, float fill, uint32_t color, uint32_t bgColor = 0, uint32_t outerGlowColor = 0, uint32_t innerGlowColor = 0 );
 	LUA_EXPORT void RenderImage( int32_t x, int32_t y, uint32_t w, uint32_t h, const uintptr_t img );
