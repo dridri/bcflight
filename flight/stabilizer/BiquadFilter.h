@@ -27,7 +27,8 @@ public:
 	}
 
 	virtual V filter( const V& input, float dt ) {
-		if ( mCenterFrequency <= 0.0f or not std::isfinite( mCenterFrequency ) or not std::isfinite( mQ ) ) {
+		float omega = 2.0f * float(M_PI) * mCenterFrequency * dt;
+		if ( mCenterFrequency <= 0.0f or omega >= float(M_PI) or not std::isfinite( mCenterFrequency ) or not std::isfinite( mQ ) ) {
 			x1 = input;
 			x2 = input;
 			y1 = input;
@@ -44,7 +45,6 @@ public:
 		// }
 
 		// V omega = 2.0f * float(M_PI) * mCenterFrequency * 0.000250f; //dt;
-		float omega = 2.0f * float(M_PI) * mCenterFrequency * dt;
 		// V omega = 2.0f * V(M_PI) * mCenterFrequencyDtSmoothed;
 		float cs = std::cos( omega );
 		float alpha = std::sin( omega ) * ( 1.0f / ( 2.0f * mQ ) );

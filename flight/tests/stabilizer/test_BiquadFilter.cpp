@@ -218,3 +218,16 @@ TEST_CASE("BiquadFilter 20Hz notch on 20Hz sine, noisy", "[BiquadFilter]") {
 		}
 	}
 }
+
+
+TEST_CASE("BiquadFilter notch above Nyquist passes input through", "[BiquadFilter]") {
+	const float dt = 1.0f / 4000.0f;
+	for ( float centerFreq : { 2000.0f, 9013.0f, 18026.0f, 27040.0f, 36053.0f } ) {
+		BiquadFilter<float> filter( 4.0f );
+		filter.setCenterFrequency( centerFreq );
+		for ( uint32_t t = 0; t < 4000; t++ ) {
+			float input = std::sin( 2.0f * float(M_PI) * 1000.0f * float(t) * dt ) + 0.1f;
+			REQUIRE( filter.filter( input, dt ) == input );
+		}
+	}
+}

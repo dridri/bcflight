@@ -9,6 +9,7 @@
 
 
 DShotTelemetry* DShotTelemetry::sInstance = nullptr;
+static const uint64_t RPM_HOLD_US = 100 * 1000;
 
 
 DShotTelemetry::DShotTelemetry()
@@ -120,9 +121,10 @@ bool DShotTelemetry::run()
 				mESCData[esc].voltage = 0.0f;
 				mESCData[esc].current = 0.0f;
 				mESCData[esc].consumption = 0.0f;
-				mESCData[esc].rpm = 0.0f;
 				mESCData[esc].temperature = 0.0f;
-				mESCData[esc].last_update_us = 0;
+				if ( Board::GetTicks() - mESCData[esc].last_update_us > RPM_HOLD_US ) {
+					mESCData[esc].rpm = 0.0f;
+				}
 				break;
 			}
 		}

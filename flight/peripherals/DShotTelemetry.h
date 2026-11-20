@@ -91,6 +91,9 @@ public:
 		vector<BiquadFilter_3> mFilters;
 		void updateFilters( const vector<float>& erpm_per_pole, float dT ) {
 			for ( int i = 0; i < mMotorsCount; i++ ) {
+				if ( mFixedDt > 0.0f and erpm_per_pole[i] / 60.0f >= 0.5f / mFixedDt ) {
+					continue;
+				}
 				for ( int h = 0; h < mHarmonicCount; h++ ) {
 					// if ( i == 0 ) {
 					// 	gDebug() << "ESCRPMFilter: Setting center frequency for harmonic " << h << " to " << erpm_per_pole[i] * ( h + 1 ) / 60.0f << " Hz (ERPM per pole: " << erpm_per_pole[i] << ")";
