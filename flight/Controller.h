@@ -100,6 +100,7 @@ protected:
 	uint64_t mEmergencyTick;
 	LUA_PROPERTY("telemetry_rate") uint32_t mTelemetryFrequency;
 	LUA_PROPERTY("full_telemetry") bool mTelemetryFull;
+	uint32_t mMetricsSequence;
 	std::map<uint16_t, std::function<void(const LuaValue& v)>> mEvents;
 };
 

@@ -25,6 +25,7 @@
 #include <Controller.h>
 #include "Config.h"
 #include "Stabilizer.h"
+#include "FlightMetrics.h"
 
 
 constexpr float lerp(float a, float b, float t) {
@@ -69,6 +70,7 @@ Stabilizer::Stabilizer()
 	, mHorizonMultiplier( Vector3f( 15.0f, 15.0f, 1.0f ) )
 	, mHorizonOffset( Vector3f() )
 	, mHorizonMaxRate( Vector3f( 300.0f, 300.0f, 300.0f ) )
+	, mMetrics( new FlightMetrics() )
 {
 	fDebug(this);
 
@@ -80,12 +82,19 @@ Stabilizer::Stabilizer()
 
 Stabilizer::~Stabilizer()
 {
+	delete mMetrics;
 }
 
 
 Frame* Stabilizer::frame() const
 {
 	return mFrame;
+}
+
+
+FlightMetrics* Stabilizer::metrics() const
+{
+	return mMetrics;
 }
 
 
@@ -99,6 +108,7 @@ void Stabilizer::setRollP( float p )
 {
 	mRateRollPID.setP( p );
 	Board::SaveRegister( "PID:Roll:P", to_string( p ) );
+	LogPIDs();
 }
 
 
@@ -106,6 +116,7 @@ void Stabilizer::setRollI( float i )
 {
 	mRateRollPID.setI( i );
 	Board::SaveRegister( "PID:Roll:I", to_string( i ) );
+	LogPIDs();
 }
 
 
@@ -113,6 +124,7 @@ void Stabilizer::setRollD( float d )
 {
 	mRateRollPID.setD( d );
 	Board::SaveRegister( "PID:Roll:D", to_string( d ) );
+	LogPIDs();
 }
 
 
@@ -126,6 +138,7 @@ void Stabilizer::setPitchP( float p )
 {
 	mRatePitchPID.setP( p );
 	Board::SaveRegister( "PID:Pitch:P", to_string( p ) );
+	LogPIDs();
 }
 
 
@@ -133,6 +146,7 @@ void Stabilizer::setPitchI( float i )
 {
 	mRatePitchPID.setI( i );
 	Board::SaveRegister( "PID:Pitch:I", to_string( i ) );
+	LogPIDs();
 }
 
 
@@ -140,6 +154,7 @@ void Stabilizer::setPitchD( float d )
 {
 	mRatePitchPID.setD( d );
 	Board::SaveRegister( "PID:Pitch:D", to_string( d ) );
+	LogPIDs();
 }
 
 
@@ -153,6 +168,7 @@ void Stabilizer::setYawP( float p )
 {
 	mRateYawPID.setP( p );
 	Board::SaveRegister( "PID:Yaw:P", to_string( p ) );
+	LogPIDs();
 }
 
 
@@ -160,6 +176,7 @@ void Stabilizer::setYawI( float i )
 {
 	mRateYawPID.setI( i );
 	Board::SaveRegister( "PID:Yaw:I", to_string( i ) );
+	LogPIDs();
 }
 
 
@@ -167,12 +184,24 @@ void Stabilizer::setYawD( float d )
 {
 	mRateYawPID.setD( d );
 	Board::SaveRegister( "PID:Yaw:D", to_string( d ) );
+	LogPIDs();
 }
 
 
 Vector3f Stabilizer::getYawPID() const
 {
 	return mRateYawPID.getPID();
+}
+
+
+void Stabilizer::LogPIDs()
+{
+	if ( not Main::instance()->blackbox() ) {
+		return;
+	}
+	static const std::string keys[3] = { "Stabilizer:pidRoll", "Stabilizer:pidPitch", "Stabilizer:pidYaw" };
+	const Vector3f values[3] = { getRollPID(), getPitchPID(), getYawPID() };
+	Main::instance()->blackbox()->Enqueue( keys, values, 3 );
 }
 
 
@@ -220,6 +249,7 @@ bool Stabilizer::altitudeHold() const
 
 void Stabilizer::Arm()
 {
+	LogPIDs();
 	mArmed = true;
 }
 
@@ -413,15 +443,15 @@ void Stabilizer::Update( IMU* imu, float dt )
 		}
 	}
 
-	std::vector<float> motorSpeeds;
+	float satHigh = mFrame->motors()->at(0)->speed();
+	float satLow = mFrame->motors()->at(0)->speed();
 	for ( const auto& motor : *mFrame->motors() ) {
-		motorSpeeds.push_back( motor->speed() );
+		satHigh = std::max( satHigh, motor->speed() );
+		satLow = std::min( satLow, motor->speed() );
 	}
 
 	// Anti-windup with progressive transition
 	// No effect below 85%, linear transition from 85% to 100%
-	float satHigh = *std::max_element( motorSpeeds.begin(), motorSpeeds.end() );
-	float satLow = *std::min_element( motorSpeeds.begin(), motorSpeeds.end() );
 	float motorSaturation = std::clamp( std::max( satHigh, 1.0f - satLow ), 0.0f, 1.0f );
 	float antiWindupValue = 1.0f;
 	if ( motorSaturation > mAntiWindupThreshold ) {
@@ -495,9 +525,11 @@ void Stabilizer::Update( IMU* imu, float dt )
 	Vector3f ratePID = Vector3f( mRateRollPID.state(), mRatePitchPID.state(), mRateYawPID.state() ) + rateFF;
 	Vector3f rateIntegral( mRateRollPID.integral(), mRatePitchPID.integral(), mRateYawPID.integral() );
 
-	const std::string keys[4] = { "Stabilizer:ratePID", "Stabilizer:rateIntegral", "Stabilizer:extras", "Stabilizer:rateFF" };
+	static const std::string keys[4] = { "Stabilizer:ratePID", "Stabilizer:rateIntegral", "Stabilizer:extras", "Stabilizer:rateFF" };
 	const Vector4f values[4] = { ratePID, rateIntegral, Vector3f( mAntigravityThrustAccum, motorSaturation, antiWindupValue ), rateFF };
 	Main::instance()->blackbox()->Enqueue( keys, values, 4 );
+
+	mMetrics->Push( { Board::GetTicks(), dt, Vector3f( deltaR, deltaP, deltaY ), imu->gyroscope(), rateIntegral, motorSaturation, thrust } );
 
 	if ( mFrame->Stabilize( ratePID, thrust, dt ) == false ) {
 		gDebug() << "stab error";

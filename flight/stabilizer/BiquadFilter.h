@@ -9,7 +9,8 @@ LUA_CLASS template<typename V> class BiquadFilter : public Filter<V>
 public:
 	typedef enum {
 		LPF,
-		NOTCH
+		NOTCH,
+		HPF
 	} Type;
 
 	BiquadFilter( const float& q, const float& centerFreq = 0.0f, Type type = NOTCH )
@@ -55,6 +56,14 @@ public:
 			case LPF:
 				b1 = 1.0f - cs;
 				b0 = b1 * 0.5f;
+				b2 = b0;
+				a0 = 1.0f + alpha;
+				a1 = -2 * cs;
+				a2 = 1.0f - alpha;
+				break;
+			case HPF:
+				b0 = ( 1.0f + cs ) * 0.5f;
+				b1 = -( 1.0f + cs );
 				b2 = b0;
 				a0 = 1.0f + alpha;
 				a1 = -2 * cs;

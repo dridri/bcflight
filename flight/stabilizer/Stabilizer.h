@@ -23,6 +23,7 @@
 #include "PID.h"
 
 class Main;
+class FlightMetrics;
 
 LUA_CLASS class Stabilizer
 {
@@ -81,8 +82,11 @@ public:
 
 	Frame* frame() const;
 	void setFrame( Frame* frame );
+	FlightMetrics* metrics() const;
 
 protected:
+	void LogPIDs();
+
 	Main* mMain;
 	LUA_PROPERTY("frame") Frame* mFrame;
 	Mode mMode;
@@ -130,6 +134,8 @@ protected:
 	LUA_PROPERTY("horizon_angles") Vector3f mHorizonMultiplier;
 	LUA_PROPERTY("horizon_offset") Vector3f mHorizonOffset;
 	LUA_PROPERTY("horizon_max_rate") Vector3f mHorizonMaxRate;
+
+	FlightMetrics* mMetrics;
 };
 
 #endif // STABILIZER_H

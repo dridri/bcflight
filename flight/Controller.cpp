@@ -30,6 +30,7 @@
 #include <Magnetometer.h>
 #include <Sensor.h>
 #include <Stabilizer.h>
+#include <FlightMetrics.h>
 #include <Frame.h>
 #include "video/Camera.h"
 #include "peripherals/SmartAudio.h"
@@ -67,6 +68,7 @@ Controller::Controller()
 	, mEmergencyTick( 0 )
 	, mTelemetryFrequency( 0 )
 	, mTelemetryFull( false )
+	, mMetricsSequence( 0 )
 {
 	mExpo = Vector4f();
 	mExpo.x = 4;
@@ -850,7 +852,7 @@ bool Controller::run()
 
 			case SET_ROLL_PID_P : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setRollP( value );
@@ -860,7 +862,7 @@ bool Controller::run()
 			}
 			case SET_ROLL_PID_I : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setRollI( value );
@@ -870,7 +872,7 @@ bool Controller::run()
 			}
 			case SET_ROLL_PID_D : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setRollD( value );
@@ -888,7 +890,7 @@ bool Controller::run()
 			}
 			case SET_PITCH_PID_P : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setPitchP( value );
@@ -898,7 +900,7 @@ bool Controller::run()
 			}
 			case SET_PITCH_PID_I : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setPitchI( value );
@@ -908,7 +910,7 @@ bool Controller::run()
 			}
 			case SET_PITCH_PID_D : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setPitchD( value );
@@ -926,7 +928,7 @@ bool Controller::run()
 			}
 			case SET_YAW_PID_P : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setYawP( value );
@@ -936,7 +938,7 @@ bool Controller::run()
 			}
 			case SET_YAW_PID_I : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setYawI( value );
@@ -946,7 +948,7 @@ bool Controller::run()
 			}
 			case SET_YAW_PID_D : {
 				float value;
-				if ( command.ReadFloat( &value ) == 0 or abs(value) > 1.0f ) {
+				if ( command.ReadFloat( &value ) == 0 or not std::isfinite( value ) or value < 0.0f ) {
 					break;
 				}
 				mMain->stabilizer()->setYawD( value );
@@ -1569,6 +1571,22 @@ bool Controller::TelemetryRun()
 		telemetry.WriteU16( RX_LEVEL );
 		telemetry.WriteU32( mLink->RxLevel() );
 
+	}
+
+	FlightMetrics::Summary metrics;
+	if ( mMain->stabilizer() and mMain->stabilizer()->metrics() and mMain->stabilizer()->metrics()->latest( &metrics, &mMetricsSequence ) ) {
+		telemetry.WriteU16( FLIGHT_METRICS );
+		telemetry.WriteU32( mMetricsSequence );
+		telemetry.WriteU32( metrics.samples );
+		telemetry.WriteU32( metrics.dropped );
+		telemetry.WriteFloat( metrics.duration );
+		for ( const Vector3f& v : { metrics.errorLow, metrics.errorMid, metrics.errorHigh, metrics.vibration, metrics.integral } ) {
+			telemetry.WriteFloat( v.x );
+			telemetry.WriteFloat( v.y );
+			telemetry.WriteFloat( v.z );
+		}
+		telemetry.WriteFloat( metrics.saturated );
+		telemetry.WriteFloat( metrics.thrust );
 	}
 
 	if ( mTelemetryFull ) {
