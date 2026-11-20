@@ -60,6 +60,8 @@ controller.link = link_sx1278
 
 controller.update_frequency = 42
 
+external_socket = "/run/controller_rc.sock"
+
 touchscreen.enabled = true
 touchscreen.framebuffer = "/dev/fb0"
 touchscreen.rotate = 180

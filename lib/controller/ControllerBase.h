@@ -157,6 +157,7 @@ public:
 		RX_QUALITY = 0x37,
 		RX_LEVEL = 0x38,
 		STABILIZER_FREQUENCY = 0x39,
+		FLIGHT_METRICS = 0x3A,
 
 		// Setters
 		SET_ROLL = 0x40,

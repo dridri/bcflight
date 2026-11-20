@@ -31,6 +31,8 @@
 #include "ControllerBase.h"
 #include "ESCSettings.h"
 
+class ExternalSocket;
+
 #define DECL_RO_VAR( type, n1, n2 ) \
 	public: const type& n2() const { return m##n1; } \
 	protected: type m##n1; \
@@ -65,6 +67,7 @@ public:
 	virtual ~Controller();
 	bool isSpectate() const { return mSpectate; }
 	void setUpdateFrequency( uint32_t freq_hz );
+	void OpenExternalSocket( const string& path );
 
 	void Calibrate();
 	void CalibrateAll();
@@ -169,6 +172,21 @@ public:
 
 	DECL_RO_VAR( string, Username, username );
 
+	typedef struct {
+		uint32_t sequence;
+		uint32_t samples;
+		uint32_t dropped;
+		float duration;
+		vec3 errorLow;
+		vec3 errorMid;
+		vec3 errorHigh;
+		vec3 vibration;
+		vec3 integral;
+		float saturated;
+		float thrust;
+	} FlightMetrics;
+	DECL_RO_VAR( FlightMetrics, FlightMetrics, flightMetrics );
+
 	void MotorTest( uint32_t id );
 	void MotorsBeep( bool enabled );
 	
@@ -232,6 +250,7 @@ protected:
 	Controls mControls;
 
 	HookThread<Controller>* mRxThread;
+	ExternalSocket* mExternalSocket;
 	string mBoardInfos;
 	string mSensorsInfos;
 	string mCamerasInfos;

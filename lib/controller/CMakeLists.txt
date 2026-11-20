@@ -20,7 +20,7 @@ add_submodule( luacore )
 add_submodule( boards )
 
 add_library( controllerbase STATIC ControllerBase.cpp )
-add_library( controller STATIC Controller.cpp )
+add_library( controller STATIC Controller.cpp ExternalSocket.cpp )
 
 add_dependencies( controller debuglib )
 add_dependencies( controller links )

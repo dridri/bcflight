@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <iostream>
 #include "Controller.h"
+#include "ExternalSocket.h"
 #include "RawWifi.h"
 #include "Board.h"
 #include "Debug.h"
@@ -51,6 +52,7 @@ Controller::Controller( Link* link, bool spectate )
 	, mDroneRxQuality( 0 )
 	, mDroneRxLevel( 0 )
 	, mNightMode( false )
+	, mFlightMetrics{}
 	, mCameraMissing( false )
 	, mUpdateFrequency( 100 )
 	, mDroneConnected( false )
@@ -64,6 +66,7 @@ Controller::Controller( Link* link, bool spectate )
 	, mMsCounter50( 0 )
 	, mRequestAck( false )
 	, mPauseControls( false )
+	, mExternalSocket( nullptr )
 	, mBoardInfos( "" )
 	, mSensorsInfos( "" )
 	, mCamerasInfos( "" )
@@ -117,12 +120,24 @@ Controller::~Controller()
 {
 	Stop();
 	mRxThread->Stop();
+	delete mExternalSocket;
 }
 
 
 void Controller::setUpdateFrequency( uint32_t freq_hz )
 {
 	mUpdateFrequency = freq_hz;
+}
+
+
+void Controller::OpenExternalSocket( const string& path )
+{
+	delete mExternalSocket;
+	mExternalSocket = new ExternalSocket( path, [this]( const uint8_t* data, uint32_t size ) {
+		mXferMutex.lock();
+		mTxFrame.Write( data, size );
+		mXferMutex.unlock();
+	});
 }
 
 
@@ -298,15 +313,19 @@ bool Controller::run()
 		// gTrace() << "Controls : " << f_thrust << ", " << f_yaw << ", " << f_pitch << ", " << f_roll << "\n";
 		// gTrace() << "Controls : " << mControls.thrust << ", " << mControls.yaw << ", " << mControls.pitch << ", " << mControls.roll;
 		mControls.arm = arm;
+		mXferMutex.lock();
 		mTxFrame.WriteU8( CONTROLS );
 		mTxFrame.Write( (uint8_t*)&mControls, sizeof(mControls) );
+		mXferMutex.unlock();
 	} else {
 		// Always allow to disarm
 		if ( not mSwitches[9] and mArmed ) {
 			Disarm();
 			mControls.arm = false;
+			mXferMutex.lock();
 			mTxFrame.WriteU8( CONTROLS );
 			mTxFrame.Write( (uint8_t*)&mControls, sizeof(mControls) );
+			mXferMutex.unlock();
 		}
 	}
 
@@ -386,6 +405,9 @@ bool Controller::RxRun()
 		gDebug() << "Controller Link read error : " << rret;
 		usleep( 500 );
 		return true;
+	}
+	if ( mExternalSocket ) {
+		mExternalSocket->Broadcast( telemetry.data() );
 	}
 
     auto ReadCmd = []( Packet* telemetry, Cmd* cmd ) {
@@ -597,6 +619,22 @@ bool Controller::RxRun()
 				if ( telemetry.ReadU32( &value ) == sizeof(uint32_t) ) {
 					mDroneRxLevel = (int32_t)value;
 				}
+				break;
+			}
+			case FLIGHT_METRICS : {
+				FlightMetrics m;
+				m.sequence = telemetry.ReadU32();
+				m.samples = telemetry.ReadU32();
+				m.dropped = telemetry.ReadU32();
+				m.duration = telemetry.ReadFloat();
+				for ( vec3* v : { &m.errorLow, &m.errorMid, &m.errorHigh, &m.vibration, &m.integral } ) {
+					v->x = telemetry.ReadFloat();
+					v->y = telemetry.ReadFloat();
+					v->z = telemetry.ReadFloat();
+				}
+				m.saturated = telemetry.ReadFloat();
+				m.thrust = telemetry.ReadFloat();
+				mFlightMetrics = m;
 				break;
 			}
 			case STABILIZER_FREQUENCY : {

@@ -82,6 +82,9 @@ int main( int ac, char** av )
 
 	Controller* controller = config->Object<Controller>( "controller" );
 	controller->setUpdateFrequency( config->Integer( "controller.update_frequency", 100 ) );
+	if ( config->String( "external_socket" ) != "" ) {
+		controller->OpenExternalSocket( config->String( "external_socket" ) );
+	}
 /*
 	if ( config->string( "controller.link.link_type" ) == "Socket" ) {
 		::Socket::PortType type = ::Socket::TCP;
