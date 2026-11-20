@@ -52,6 +52,18 @@ DShotTelemetry::~DShotTelemetry()
 }
 
 
+void DShotTelemetry::setRPMFilterQ( float q )
+{
+	mRPMFilter->setQ( q );
+}
+
+
+float DShotTelemetry::rpmFilterQ() const
+{
+	return mRPMFilter->q();
+}
+
+
 const DShotTelemetry::ESCData& DShotTelemetry::escData( DShot* esc ) const
 {
 	return mESCData.at( esc );

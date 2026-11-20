@@ -143,6 +143,14 @@ public:
 		return mCenterFrequency;
 	}
 
+	void setQ( float q ) {
+		mQ = q;
+	}
+
+	float q() const {
+		return mQ;
+	}
+
 protected:
 	Type mType;
 	float mQ;

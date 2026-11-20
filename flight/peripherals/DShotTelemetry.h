@@ -84,6 +84,12 @@ public:
 			return v;
 		}
 		Vector3f state() override { return mFilters.empty() ? Vector3f() : mFilters[0].state(); }
+		void setQ( float q ) {
+			for ( auto& f : mFilters ) {
+				f.setQ( q );
+			}
+		}
+		float q() const { return mFilters.empty() ? 0.0f : mFilters[0].q(); }
 	private:
 		float mFixedDt;
 		const int mHarmonicCount = 4;
@@ -124,6 +130,8 @@ public:
 	const ESCData& escData( DShot* esc ) const;
 	LUA_PROPERTY("sensors") std::vector<Sensor*> sensors() const;
 	LUA_PROPERTY("rpm_filter") DShotTelemetry::ESCRPMFilter* rpmFilter() const { return mRPMFilter; }
+	LUA_PROPERTY("rpm_filter_q") void setRPMFilterQ( float q );
+	LUA_PROPERTY("rpm_filter_q") float rpmFilterQ() const;
 	LUA_PROPERTY("voltmeters") std::vector<DShotTelemetry::ESCVoltmeter*> voltmeters() const { return mVoltmeters; }
 	LUA_PROPERTY("current_sensors") std::vector<DShotTelemetry::ESCCurrentMeter*> currentSensors() const { return mCurrentMeters; }
 
