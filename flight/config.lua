@@ -117,7 +117,8 @@ stabilizer = Stabilizer {
 	anti_windup = {
 		threshold = 0.85, -- anti-windup will be active when motor saturation >85%
 		factor = 0.3 -- anti-windup is active at 30%
-	}
+	},
+	runaway_takeoff = true -- disarm if |PID sum| >= 0.6 while rotating for 75 ms, until 500 ms of stable flight
 }
 
 

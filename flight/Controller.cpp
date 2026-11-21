@@ -523,11 +523,11 @@ bool Controller::run()
 				}
 				Controls controls = { 0, 0, 0, 0, 0, 0, 0, 0 };
 				if ( command.Read( (uint8_t*)&controls, sizeof(controls) ) == sizeof(controls) ) {
-					if ( controls.arm and not mMain->stabilizer()->armed() and mMain->imu()->state() == IMU::Running and not ESCInService() ) {
+					if ( controls.arm and not mMain->stabilizer()->armed() and not mMain->stabilizer()->runawayTakeoff() and mMain->imu()->state() == IMU::Running and not ESCInService() ) {
 						Arm();
 						mMain->stabilizer()->Arm();
 						mMain->blackbox()->Enqueue( "Controller:armed", mMain->stabilizer()->armed() ? "true" : "false" );
-					} else if ( not controls.arm and mMain->stabilizer()->armed() ) {
+					} else if ( not controls.arm and ( mMain->stabilizer()->armed() or mMain->stabilizer()->runawayTakeoff() ) ) {
 						Disarm();
 						mMain->stabilizer()->Disarm();
 						mMain->blackbox()->Enqueue( "Controller:armed", mMain->stabilizer()->armed() ? "true" : "false" );

@@ -21,6 +21,7 @@
 
 #include <Frame.h>
 #include "PID.h"
+#include "RunawayTakeoff.h"
 
 class Main;
 class FlightMetrics;
@@ -61,6 +62,7 @@ public:
 	virtual bool altitudeHold() const;
 
 	virtual bool armed() const;
+	virtual bool runawayTakeoff() const;
 	virtual float thrust() const;
 	virtual const Vector3f& RPY() const;
 	virtual const Vector3f& filteredRPYDerivative() const;
@@ -122,6 +124,9 @@ protected:
 	LUA_PROPERTY("anti_windup.factor") float mAntiWindupFactor;
 
 	bool mArmed;
+	LUA_PROPERTY("runaway_takeoff") bool mRunawayTakeoffEnabled;
+	RunawayTakeoff mRunawayTakeoff;
+	bool mRunawayTakeoffTriggered;
 	Vector4f mExpo;
 	Vector3f mRPY;
 	Vector3f mLastRPY;

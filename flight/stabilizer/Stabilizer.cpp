@@ -65,6 +65,8 @@ Stabilizer::Stabilizer()
 	, mAntiWindupThreshold( 0.85f )
 	, mAntiWindupFactor( 1.0f )
 	, mArmed( false )
+	, mRunawayTakeoffEnabled( true )
+	, mRunawayTakeoffTriggered( false )
 	, mFilteredRPYDerivative( Vector3f() )
 	, mLockState( 0 )
 	, mHorizonMultiplier( Vector3f( 15.0f, 15.0f, 1.0f ) )
@@ -250,6 +252,7 @@ bool Stabilizer::altitudeHold() const
 void Stabilizer::Arm()
 {
 	LogPIDs();
+	mRunawayTakeoff.Reset();
 	mArmed = true;
 }
 
@@ -257,12 +260,19 @@ void Stabilizer::Arm()
 void Stabilizer::Disarm()
 {
 	mArmed = false;
+	mRunawayTakeoffTriggered = false;
 }
 
 
 bool Stabilizer::armed() const
 {
 	return mArmed;
+}
+
+
+bool Stabilizer::runawayTakeoff() const
+{
+	return mRunawayTakeoffTriggered;
 }
 
 
@@ -376,7 +386,7 @@ void Stabilizer::Update( IMU* imu, float dt )
 		mFilteredRPYDerivative = rates;
 	}
 
-	if ( not mArmed ) {
+	if ( not mArmed or mRunawayTakeoffTriggered ) {
 		return;
 	}
 
@@ -530,6 +540,15 @@ void Stabilizer::Update( IMU* imu, float dt )
 	Main::instance()->blackbox()->Enqueue( keys, values, 4 );
 
 	mMetrics->Push( { Board::GetTicks(), dt, Vector3f( deltaR, deltaP, deltaY ), imu->gyroscope(), rateIntegral, motorSaturation, thrust } );
+
+	if ( mRunawayTakeoffEnabled and mRunawayTakeoff.Update( ratePID, imu->gyroscope(), rate_control, thrust, dt ) ) {
+		gError() << "Runaway takeoff detected, disarming";
+		mRunawayTakeoffTriggered = true;
+		mArmed = false;
+		mFrame->Disarm();
+		Main::instance()->blackbox()->Enqueue( "Stabilizer:runaway_takeoff", "true" );
+		return;
+	}
 
 	if ( mFrame->Stabilize( ratePID, thrust, dt ) == false ) {
 		gDebug() << "stab error";
