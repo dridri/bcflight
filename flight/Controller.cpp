@@ -75,9 +75,7 @@ Controller::Controller()
 	mExpo.y = 4;
 	mExpo.z = 3;
 	mExpo.w = 2;
-	mThrustExpo = Vector2f();
-	mThrustExpo.x = 0.0f;
-	mThrustExpo.y = 0.0f;
+	mThrustExpo = Vector3f( 0.0f, 0.0f, 1.0f );
 }
 
 
@@ -233,9 +231,8 @@ float Controller::setThrust( float value, bool raw )
 	}
 //	if ( not mMain->stabilizer()->altitudeHold() ) {
 	if ( not raw ) {
-		// value = log( value * ( mExpo.z - 1.0f ) + 1.0f ) / log( mExpo.z );
-		// value = pow( value, mThrustExpo.x ) * ( 1.0f - value ) * -mThrustExpo.y + value;
-		value = value * mThrustExpo.x * ( 1.0f - value ) + pow( value, mThrustExpo.y );
+		// See https://www.desmos.com/calculator/od4rmw0awh
+		value = mThrustExpo.x * ( 1.0f - exp( -mThrustExpo.y * value ) ) + ( 1.0f - mThrustExpo.x ) * pow( value, mThrustExpo.z );
 		if ( value < 0.0f or isnan( value ) or ( isinf( value ) and value < 0.0f ) ) {
 			value = 0.0f;
 		}

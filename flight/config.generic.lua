@@ -90,11 +90,10 @@ controller = Controller {
 -- 		2.25	-- THURST : log( input * ( thrust - 1 ) + 1 )  /  log( thrust )   => must be greater than 1
 	),
 	thrust_expo = Vector(
-		1.5,
-		6.0,
-		0.0,
-		0.0
-	) -- THURST = input * mThrustExpo.x * ( 1.0f - input ) + pow(input, mThrustExpo.y)
+		0.21,	-- c
+		20.0,	-- k
+		2.8		-- b
+	) -- THRUST = c * ( 1 - exp( -k * input ) ) + ( 1 - c ) * pow( input, b )
 }
 
 
