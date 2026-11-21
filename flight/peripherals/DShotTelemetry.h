@@ -126,7 +126,7 @@ public:
 		ESCCurrentMeter* currentMeter = nullptr;
 	} ESCData;
 
-	const std::map<DShot*, ESCData>& escData() const { return mESCData; }
+	const std::vector<DShot*>& escs() const { return mESCs; }
 	const ESCData& escData( DShot* esc ) const;
 	LUA_PROPERTY("sensors") std::vector<Sensor*> sensors() const;
 	LUA_PROPERTY("rpm_filter") DShotTelemetry::ESCRPMFilter* rpmFilter() const { return mRPMFilter; }
@@ -146,6 +146,7 @@ protected:
 	static uint8_t crc8( const uint8_t* data, int len );
 
 	static DShotTelemetry* sInstance;
+	std::vector<DShot*> mESCs;
 	std::map<DShot*, ESCData> mESCData;
 
 	LUA_PROPERTY("poles_count") int mPolesCount;

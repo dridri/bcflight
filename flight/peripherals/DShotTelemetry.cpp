@@ -25,6 +25,7 @@ DShotTelemetry::DShotTelemetry()
 	for ( Motor* m : Motor::instances() ) {
 		DShot* esc = dynamic_cast<DShot*>( m );
 		if ( not esc ) continue;
+		mESCs.push_back( esc );
 		ESCData& d = mESCData[esc];
 		d.voltmeter    = new ESCVoltmeter( idx );
 		d.currentMeter = new ESCCurrentMeter( idx );
@@ -72,9 +73,10 @@ const DShotTelemetry::ESCData& DShotTelemetry::escData( DShot* esc ) const
 std::vector<Sensor*> DShotTelemetry::sensors() const
 {
 	std::vector<Sensor*> ret;
-	for ( auto& kv : mESCData ) {
-		if ( kv.second.voltmeter )    ret.push_back( kv.second.voltmeter );
-		if ( kv.second.currentMeter ) ret.push_back( kv.second.currentMeter );
+	for ( DShot* esc : mESCs ) {
+		const ESCData& d = mESCData.at( esc );
+		if ( d.voltmeter )    ret.push_back( d.voltmeter );
+		if ( d.currentMeter ) ret.push_back( d.currentMeter );
 	}
 	return ret;
 }
@@ -177,8 +179,8 @@ bool DShotTelemetry::run()
 
 	if ( mPolesCount > 0 ) {
 		vector<float> erpm_per_pole;
-		for ( auto& escData : mESCData ) {
-			erpm_per_pole.push_back( escData.second.rpm / ( (float)mPolesCount / 2.0f ) );
+		for ( DShot* esc : mESCs ) {
+			erpm_per_pole.push_back( mESCData[esc].rpm / ( (float)mPolesCount / 2.0f ) );
 		}
 		mRPMFilter->updateFilters( erpm_per_pole, dT );
 		BlackBox* bb = Main::instance()->blackbox();
@@ -199,8 +201,8 @@ bool DShotTelemetry::run()
 std::vector<int32_t> DShotTelemetry::temperatures() const
 {
 	std::vector<int32_t> temps;
-	for ( auto& kv : mESCData ) {
-		temps.push_back( (int32_t)kv.second.temperature );
+	for ( DShot* esc : mESCs ) {
+		temps.push_back( (int32_t)mESCData.at( esc ).temperature );
 	}
 	return temps;
 }

@@ -158,8 +158,8 @@ bool HUD::run()
 	}
 	if ( dshotTelemetry ) {
 		dronestats.escTemperatures.clear();
-		for ( const auto& escData : dshotTelemetry->escData() ) {
-			dronestats.escTemperatures.push_back( escData.second.temperature );
+		for ( DShot* esc : dshotTelemetry->escs() ) {
+			dronestats.escTemperatures.push_back( dshotTelemetry->escData( esc ).temperature );
 		}
 	}
 	if ( imu ) {
