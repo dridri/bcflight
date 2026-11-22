@@ -6,6 +6,7 @@ include( ProcessorCount )
 ProcessorCount( NCPU )
 
 set( CMAKE_CXX_STANDARD 17 )
+set( CMAKE_EXPORT_COMPILE_COMMANDS ON )
 set( VERSION_MAJOR 0 )
 set( VERSION_MINOR 1 )
 execute_process( COMMAND git rev-parse --short HEAD OUTPUT_VARIABLE GIT_HASH OUTPUT_STRIP_TRAILING_WHITESPACE )
@@ -49,6 +50,7 @@ add_definitions( -DSYSTEM_NAME=${CMAKE_SYSTEM_NAME} -DSYSTEM_NAME_${CMAKE_SYSTEM
 add_definitions( -DBOARD="${board}" -DBOARD_${board} -DVARIANT="${variant}" -DVARIANT_${variant} )
 add_definitions( -DVERSION_STRING="bcflight_${board}_${VERSION_MAJOR}.${VERSION_MINOR}_${GIT_HASH}" )
 add_definitions( -DTARGET_CPU_BITS=${TARGET_CPU_BITS} )
+add_definitions( -D_LARGEFILE64_SOURCE -D_FILE_OFFSET_BITS=64 )
 add_submodule( boards )
 message( STATUS "System name : ${CMAKE_SYSTEM_NAME}" )
 
