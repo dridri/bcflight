@@ -78,12 +78,12 @@ bool FlightMetrics::run()
 
 void FlightMetrics::ResetFilters()
 {
-	mLow = BiquadFilter<Vector3f>( Q, 3.0f, BiquadFilter<Vector3f>::LPF );
-	mMidHigh = BiquadFilter<Vector3f>( Q, 3.0f, BiquadFilter<Vector3f>::HPF );
-	mMidLow = BiquadFilter<Vector3f>( Q, 10.0f, BiquadFilter<Vector3f>::LPF );
-	mHighHigh = BiquadFilter<Vector3f>( Q, 10.0f, BiquadFilter<Vector3f>::HPF );
-	mHighLow = BiquadFilter<Vector3f>( Q, 100.0f, BiquadFilter<Vector3f>::LPF );
-	mVibration = BiquadFilter<Vector3f>( Q, 100.0f, BiquadFilter<Vector3f>::HPF );
+	mLow.reset();
+	mMidHigh.reset();
+	mMidLow.reset();
+	mHighHigh.reset();
+	mHighLow.reset();
+	mVibration.reset();
 }
 
 

@@ -122,6 +122,13 @@ public:
 		return y1;
 	}
 
+	void reset() {
+		x1 = V();
+		x2 = V();
+		y1 = V();
+		y2 = V();
+	}
+
 	void setCenterFrequency( float centerFrequency, float smoothCutoff = 1 ) {
 		if ( mCenterFrequency == 0.0f ) {
 			mCenterFrequency = centerFrequency;
