@@ -68,6 +68,7 @@ public:
 	bool isSpectate() const { return mSpectate; }
 	void setUpdateFrequency( uint32_t freq_hz );
 	void OpenExternalSocket( const string& path );
+	string externalMessage();
 
 	void Calibrate();
 	void CalibrateAll();
@@ -251,6 +252,9 @@ protected:
 
 	HookThread<Controller>* mRxThread;
 	ExternalSocket* mExternalSocket;
+	string mExternalMessage;
+	uint64_t mExternalMessageTick;
+	mutex mExternalMessageMutex;
 	string mBoardInfos;
 	string mSensorsInfos;
 	string mCamerasInfos;

@@ -67,6 +67,7 @@ Controller::Controller( Link* link, bool spectate )
 	, mRequestAck( false )
 	, mPauseControls( false )
 	, mExternalSocket( nullptr )
+	, mExternalMessageTick( 0 )
 	, mBoardInfos( "" )
 	, mSensorsInfos( "" )
 	, mCamerasInfos( "" )
@@ -134,10 +135,26 @@ void Controller::OpenExternalSocket( const string& path )
 {
 	delete mExternalSocket;
 	mExternalSocket = new ExternalSocket( path, [this]( const uint8_t* data, uint32_t size ) {
+		if ( size >= 2 and data[0] == 0 and data[1] == 0 ) {
+			std::lock_guard<std::mutex> lock( mExternalMessageMutex );
+			mExternalMessage = string( (const char*)data + 2, size - 2 );
+			mExternalMessageTick = Thread::GetTick();
+			return;
+		}
 		mXferMutex.lock();
 		mTxFrame.Write( data, size );
 		mXferMutex.unlock();
 	});
+}
+
+
+string Controller::externalMessage()
+{
+	std::lock_guard<std::mutex> lock( mExternalMessageMutex );
+	if ( mExternalMessage.empty() or Thread::GetTick() - mExternalMessageTick > 10 * 1000000 ) {
+		return "";
+	}
+	return mExternalMessage;
 }
 
 

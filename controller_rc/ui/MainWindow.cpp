@@ -191,6 +191,10 @@ void MainWindow::Update()
 				warnings += "CAMERA MISSING\n";
 			}
 		}
+		std::string message = mController->externalMessage();
+		if ( message != "" ) {
+			status += "\n" + message + "\n";
+		}
 		uiPageMain->status->setText( QString::fromStdString( status ) );
 		uiPageMain->warnings->setText( QString::fromStdString( warnings ) );
 		if ( mSlowUpdateCounter == 0 ) {
