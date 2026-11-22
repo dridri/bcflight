@@ -45,6 +45,8 @@ public:
 	virtual bool run();
 
 private:
+	void RecordFrame();
+
 	GLContext* mGLContext;
 	RendererHUD* mRendererHUD;
 	LUA_PROPERTY("framerate") uint32_t mFrameRate;

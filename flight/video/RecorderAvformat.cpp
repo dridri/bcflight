@@ -19,6 +19,7 @@ RecorderAvformat::RecorderAvformat()
 	, mStopWrite( false )
 	, mWriteTicks( 0 )
 	, mGyroFile( nullptr )
+	, mHUDFile( nullptr )
 	, mConsumerRegistered( false )
 {
 }
@@ -121,6 +122,8 @@ bool RecorderAvformat::run()
 		mGyroMutex.lock();
 	}
 	mGyroMutex.unlock();
+
+	WritePendingHUD();
 
 	mWriteTicks = Board::WaitTick( 1000 * 1000 / 300, mWriteTicks );
 
@@ -294,6 +297,12 @@ void RecorderAvformat::Start()
 		fprintf( mGyroFile, "0,0.000000,0.000000,0.000000\n" );
 	}
 
+	sprintf( filename, (mBaseDirectory + "/record_%010u.hud").c_str(), mRecordId );
+	mHUDFile = fopen( filename, "wb+" );
+	if ( mHUDFile ) {
+		fwrite( "BCHUD001", 1, 8, mHUDFile );
+	}
+
 	gTrace() << "E";
 	if ( not mConsumerRegistered ) {
 		mConsumerRegistered = true;
@@ -373,6 +382,15 @@ void RecorderAvformat::Stop()
 		fclose( mGyroFile );
 		mGyroFile = nullptr;
 	}
+
+	WritePendingHUD();
+	mHUDMutex.lock();
+	if ( mHUDFile ) {
+		fclose( mHUDFile );
+		mHUDFile = nullptr;
+	}
+	mPendingHUD.clear();
+	mHUDMutex.unlock();
 
 	mActiveMutex.lock();
 	mStopWrite = false;
@@ -496,5 +514,44 @@ void RecorderAvformat::WriteGyro( uint64_t record_time_us, const Vector3f& gyro,
 	mGyroMutex.lock();
 	mPendingGyros.emplace_back( g );
 	mGyroMutex.unlock();
+}
+
+
+bool RecorderAvformat::WriteHUD( uint64_t record_time_us, std::vector<uint8_t>& frame )
+{
+	if ( mRecordStartTickMonotonic == 0 or not recording() or mStopWrite ) {
+		return false;
+	}
+
+	int64_t t = (int64_t)( record_time_us + Board::ticksBase() ) - (int64_t)mRecordStartTickMonotonic;
+	if ( t < 0 ) {
+		return false;
+	}
+
+	mHUDMutex.lock();
+	bool ok = ( mHUDFile != nullptr );
+	if ( ok ) {
+		mPendingHUD.emplace_back( (uint64_t)t, std::move( frame ) );
+	}
+	mHUDMutex.unlock();
+	return ok;
+}
+
+
+void RecorderAvformat::WritePendingHUD()
+{
+	std::list< std::pair< uint64_t, std::vector<uint8_t> > > pending;
+	mHUDMutex.lock();
+	pending.swap( mPendingHUD );
+	mHUDMutex.unlock();
+	if ( not mHUDFile ) {
+		return;
+	}
+	for ( auto& frame : pending ) {
+		uint32_t size = frame.second.size();
+		fwrite( &frame.first, sizeof(frame.first), 1, mHUDFile );
+		fwrite( &size, sizeof(size), 1, mHUDFile );
+		fwrite( frame.second.data(), 1, size, mHUDFile );
+	}
 }
 

@@ -325,6 +325,12 @@ RendererHUD::RendererHUD( int width, int height, float ratio, uint32_t fontsize,
 	, mWhiteBalanceTick( 0.0f )
 	, mLastPhotoID( 0 )
 	, mPhotoTick( 0.0f )
+	, mRatio( ratio )
+	, mRecording( false )
+	, mRecordSetupDone( false )
+	, mRecordNightMode( false )
+	, mRecordNextId( 1 )
+	, mReplayStretch( 1.0f, 1.0f )
 {
 	mWidth *= ratio;
 	mBorderLeft *= ratio;
@@ -474,7 +480,286 @@ Font* RendererHUD::loadFont( const std::string& path, uint32_t pixelSize )
 {
 	Font* f = new Font( path, pixelSize );
 	f->uploadGL();
+	mFontSources[f] = std::make_pair( path, pixelSize );
 	return f;
+}
+
+
+template<typename T> void RendererHUD::RecordPut( const T& v )
+{
+	const uint8_t* p = reinterpret_cast<const uint8_t*>( &v );
+	mRecord.insert( mRecord.end(), p, p + sizeof(T) );
+}
+
+
+void RendererHUD::RecordPut( const std::string& s )
+{
+	RecordPut( (uint16_t)s.length() );
+	mRecord.insert( mRecord.end(), s.begin(), s.end() );
+}
+
+
+void RendererHUD::RecordPut( const Vector4f& v )
+{
+	RecordPut( v.x );
+	RecordPut( v.y );
+	RecordPut( v.z );
+	RecordPut( v.w );
+}
+
+
+void RendererHUD::setRecording( bool enabled )
+{
+	mRecording = enabled;
+	mRecordSetupDone = false;
+	mRecordIds.clear();
+	mRecord.clear();
+}
+
+
+void RendererHUD::TakeRecord( std::vector<uint8_t>& out )
+{
+	out.clear();
+	out.swap( mRecord );
+}
+
+
+namespace {
+
+struct RecordReader {
+	const uint8_t* p;
+	const uint8_t* end;
+	bool ok;
+	RecordReader( const uint8_t* data, size_t size ) : p( data ), end( data + size ), ok( true ) {}
+	template<typename T> T get() {
+		T v{};
+		if ( end - p < (ptrdiff_t)sizeof(T) ) {
+			ok = false;
+			p = end;
+			return v;
+		}
+		memcpy( &v, p, sizeof(T) );
+		p += sizeof(T);
+		return v;
+	}
+	std::string str() {
+		uint16_t n = get<uint16_t>();
+		if ( end - p < n ) {
+			ok = false;
+			p = end;
+			return std::string();
+		}
+		std::string s( (const char*)p, n );
+		p += n;
+		return s;
+	}
+	Vector4f vec4() {
+		Vector4f v;
+		v.x = get<float>();
+		v.y = get<float>();
+		v.z = get<float>();
+		v.w = get<float>();
+		return v;
+	}
+};
+
+std::string ResolvePath( const std::string& root, const std::string& path )
+{
+	if ( path.empty() or path[0] == '/' or root.empty() ) {
+		return path;
+	}
+	return root + "/" + path;
+}
+
+bool FileExists( const std::string& path )
+{
+	std::ifstream f( path );
+	return f.good();
+}
+
+} // namespace
+
+
+bool RendererHUD::ReadRecordSetup( const uint8_t* data, size_t size, float* ratio, uint32_t* fontsize, std::string* fontpath )
+{
+	RecordReader r( data, size );
+	if ( r.get<char>() != 'H' ) {
+		return false;
+	}
+	*ratio = r.get<float>();
+	*fontsize = r.get<uint32_t>();
+	*fontpath = r.str();
+	return r.ok;
+}
+
+
+Vector2f RendererHUD::ReplayShift( float x, float y ) const
+{
+	return Vector2f( ( x - mWidth / 2.0f ) * ( mReplayStretch.x - 1.0f ), ( y - mHeight / 2.0f ) * ( mReplayStretch.y - 1.0f ) );
+}
+
+
+void RendererHUD::Replay( const uint8_t* data, size_t size, const std::string& root )
+{
+	RecordReader r( data, size );
+	while ( r.ok and r.p < r.end ) {
+		char op = r.get<char>();
+		if ( op == 'H' ) {
+			r.get<float>();
+			r.get<uint32_t>();
+			std::string path = ResolvePath( root, r.str() );
+			if ( path != mFontPath and ( path.empty() or FileExists( path ) ) ) {
+				setFont( path );
+			}
+		} else if ( op == 'N' ) {
+			setNightMode( r.get<uint8_t>() );
+		} else if ( op == 'f' ) {
+			uint16_t id = r.get<uint16_t>();
+			uint32_t pixelSize = r.get<uint32_t>();
+			std::string path = ResolvePath( root, r.str() );
+			if ( mReplayFonts.find( id ) == mReplayFonts.end() ) {
+				if ( FileExists( path ) ) {
+					mReplayFonts[id] = loadFont( path, pixelSize );
+				} else {
+					std::cerr << "HUD replay : font not found : " << path << "\n";
+					mReplayFonts[id] = nullptr;
+				}
+			}
+		} else if ( op == 'i' ) {
+			uint16_t id = r.get<uint16_t>();
+			std::string path = ResolvePath( root, r.str() );
+			if ( mReplayImages.find( id ) == mReplayImages.end() ) {
+				mReplayImages[id] = FileExists( path ) ? LoadTexture( path ) : nullptr;
+				if ( not mReplayImages[id] ) {
+					std::cerr << "HUD replay : image not found : " << path << "\n";
+				}
+			}
+		} else if ( op == 'T' ) {
+			uint16_t id = r.get<uint16_t>();
+			int32_t x = r.get<int32_t>();
+			int32_t y = r.get<int32_t>();
+			float sz = r.get<float>();
+			TextAlignment halign = (TextAlignment)r.get<uint8_t>();
+			TextAlignment valign = (TextAlignment)r.get<uint8_t>();
+			Vector4f color = r.vec4();
+			Vector4f outline = r.vec4();
+			Vector4f shadow = r.vec4();
+			std::string text = r.str();
+			Font* font = mDefaultFont;
+			if ( id != 0 ) {
+				auto it = mReplayFonts.find( id );
+				font = ( it != mReplayFonts.end() ) ? it->second : nullptr;
+			}
+			if ( r.ok and font ) {
+				Vector2f shift = ReplayShift( x, y );
+				RenderText( font, x + shift.x, y + shift.y, text, color, sz, halign, valign, outline, shadow );
+			}
+		} else if ( op == 'R' ) {
+			int32_t x = r.get<int32_t>();
+			int32_t y = r.get<int32_t>();
+			int32_t w = r.get<int32_t>();
+			int32_t h = r.get<int32_t>();
+			int32_t radius = r.get<int32_t>();
+			Vector4f bg = r.vec4();
+			int32_t strokeWidth = r.get<int32_t>();
+			Vector4f stroke = r.vec4();
+			if ( r.ok ) {
+				Vector2f shift = ReplayShift( x + w / 2.0f, y + h / 2.0f );
+				RenderRoundedRect( x + shift.x, y + shift.y, w, h, radius, bg, strokeWidth, stroke );
+			}
+		} else if ( op == 'G' ) {
+			float cx = r.get<float>();
+			float cy = r.get<float>();
+			float radius = r.get<float>();
+			float inner_ratio = r.get<float>();
+			float angle_start = r.get<float>();
+			float angle_span = r.get<float>();
+			float fill = r.get<float>();
+			Vector4f color = r.vec4();
+			Vector4f bg = r.vec4();
+			Vector4f outer = r.vec4();
+			Vector4f inner = r.vec4();
+			if ( r.ok ) {
+				Vector2f shift = ReplayShift( cx, cy );
+				RenderGauge( cx + shift.x, cy + shift.y, radius, inner_ratio, angle_start, angle_span, fill, color, bg, outer, inner );
+			}
+		} else if ( op == 'I' ) {
+			uint16_t id = r.get<uint16_t>();
+			int32_t x = r.get<int32_t>();
+			int32_t y = r.get<int32_t>();
+			int32_t w = r.get<int32_t>();
+			int32_t h = r.get<int32_t>();
+			auto it = mReplayImages.find( id );
+			if ( r.ok and it != mReplayImages.end() and it->second ) {
+				Vector2f shift = ReplayShift( x + w / 2.0f, y + h / 2.0f );
+				RenderImage( x + shift.x, y + shift.y, w, h, reinterpret_cast<uintptr_t>( it->second ) );
+			}
+		} else {
+			std::cerr << "HUD replay : unknown op " << (int)op << "\n";
+			return;
+		}
+	}
+}
+
+
+void RendererHUD::RecordState()
+{
+	if ( not mRecordSetupDone ) {
+		mRecordSetupDone = true;
+		RecordPut( 'H' );
+		RecordPut( mRatio );
+		RecordPut( mFontSize );
+		RecordPut( mFontPath );
+		RecordPut( 'N' );
+		RecordPut( (uint8_t)mNightMode );
+		mRecordNightMode = mNightMode;
+	} else if ( mRecordNightMode != mNightMode ) {
+		RecordPut( 'N' );
+		RecordPut( (uint8_t)mNightMode );
+		mRecordNightMode = mNightMode;
+	}
+}
+
+
+uint16_t RendererHUD::RecordFont( Font* font )
+{
+	if ( not font or font == mDefaultFont ) {
+		return 0;
+	}
+	auto id = mRecordIds.find( font );
+	if ( id != mRecordIds.end() ) {
+		return id->second;
+	}
+	auto src = mFontSources.find( font );
+	if ( src == mFontSources.end() ) {
+		return 0xFFFF;
+	}
+	uint16_t ret = mRecordNextId++;
+	mRecordIds[font] = ret;
+	RecordPut( 'f' );
+	RecordPut( ret );
+	RecordPut( src->second.second );
+	RecordPut( src->second.first );
+	return ret;
+}
+
+
+uint16_t RendererHUD::RecordImage( Texture* tex )
+{
+	auto id = mRecordIds.find( tex );
+	if ( id != mRecordIds.end() ) {
+		return id->second;
+	}
+	auto src = mImageSources.find( tex );
+	if ( src == mImageSources.end() ) {
+		return 0xFFFF;
+	}
+	uint16_t ret = mRecordNextId++;
+	mRecordIds[tex] = ret;
+	RecordPut( 'i' );
+	RecordPut( ret );
+	RecordPut( src->second );
+	return ret;
 }
 
 
@@ -495,6 +780,18 @@ void RendererHUD::PreRender()
 void RendererHUD::RenderImage( int x, int y, int width, int height, uintptr_t img )
 {
 	Texture* tex = reinterpret_cast<Texture*>( img );
+	if ( mRecording ) {
+		RecordState();
+		uint16_t id = RecordImage( tex );
+		if ( id != 0xFFFF ) {
+			RecordPut( 'I' );
+			RecordPut( id );
+			RecordPut( (int32_t)x );
+			RecordPut( (int32_t)y );
+			RecordPut( (int32_t)width );
+			RecordPut( (int32_t)height );
+		}
+	}
 	RenderQuadTexture( tex->glID, x, y, width, height );
 }
 
@@ -584,6 +881,24 @@ void RendererHUD::RenderText( Font* font, int x, int y, const std::string& text,
 	Font* f = font ? font : mDefaultFont;
 	if ( !f ) return;
 
+	if ( mRecording ) {
+		RecordState();
+		uint16_t id = RecordFont( f );
+		if ( id != 0xFFFF ) {
+			RecordPut( 'T' );
+			RecordPut( id );
+			RecordPut( (int32_t)x );
+			RecordPut( (int32_t)y );
+			RecordPut( size );
+			RecordPut( (uint8_t)halign );
+			RecordPut( (uint8_t)valign );
+			RecordPut( _color );
+			RecordPut( outlineColor );
+			RecordPut( shadowColor );
+			RecordPut( text );
+		}
+	}
+
 	glUseProgram( mTextShader.mShader );
 	Vector4f color = _color;
 	if ( mNightMode ) {
@@ -643,6 +958,19 @@ void RendererHUD::RenderText( Font* font, int x, int y, const std::string& text,
 
 void RendererHUD::RenderRoundedRect( int x, int y, int width, int height, int radius, const Vector4f& bgColor, int strokeWidth, const Vector4f& strokeColor )
 {
+	if ( mRecording ) {
+		RecordState();
+		RecordPut( 'R' );
+		RecordPut( (int32_t)x );
+		RecordPut( (int32_t)y );
+		RecordPut( (int32_t)width );
+		RecordPut( (int32_t)height );
+		RecordPut( (int32_t)radius );
+		RecordPut( bgColor );
+		RecordPut( (int32_t)strokeWidth );
+		RecordPut( strokeColor );
+	}
+
 	glUseProgram( mRRectShader.mShader );
 	glUniform2f( mRRectSizeID,    (float)width, (float)height );
 	glUniform1f( mRRectRadiusID,  (float)radius );
@@ -671,6 +999,22 @@ void RendererHUD::RenderRoundedRect( int x, int y, int width, int height, int ra
 
 void RendererHUD::RenderGauge( float cx, float cy, float radius, float inner_ratio, float angle_start, float angle_span, float fill, const Vector4f& color, const Vector4f& bgColor, const Vector4f& outerGlowColor, const Vector4f& innerGlowColor )
 {
+	if ( mRecording ) {
+		RecordState();
+		RecordPut( 'G' );
+		RecordPut( cx );
+		RecordPut( cy );
+		RecordPut( radius );
+		RecordPut( inner_ratio );
+		RecordPut( angle_start );
+		RecordPut( angle_span );
+		RecordPut( fill );
+		RecordPut( color );
+		RecordPut( bgColor );
+		RecordPut( outerGlowColor );
+		RecordPut( innerGlowColor );
+	}
+
 	fill  = std::max( 0.0f, std::min( 1.0f, fill ) );
 
 	const int N = 128;
@@ -902,6 +1246,7 @@ RendererHUD::Texture* RendererHUD::LoadTexture( const std::string& filename )
 	glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
 	glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 
+	mImageSources[tex] = filename;
 	return tex;
 }
 

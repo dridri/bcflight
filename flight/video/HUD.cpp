@@ -2,8 +2,10 @@
 
 #include <Main.h>
 #include <RendererHUDNeo.h>
+#include <limits>
 #include "Camera.h"
 #include "HUD.h"
+#include "Recorder.h"
 #include <GLContext.h>
 #include <Stabilizer.h>
 #include <IMU.h>
@@ -52,6 +54,41 @@ HUD::HUD()
 		mRendererHUD->setStereo( false );
 		gDebug() << "HUD Init 4";
 	}, false );
+
+	mGLContext->addLayer( [this]() {
+		RecordFrame();
+	}, std::numeric_limits<int32_t>::max() );
+}
+
+
+void HUD::RecordFrame()
+{
+	if ( not mRendererHUD ) {
+		return;
+	}
+	Recorder* recorder = nullptr;
+	for ( Recorder* r : Recorder::recorders() ) {
+		if ( r->recording() ) {
+			recorder = r;
+			break;
+		}
+	}
+	if ( not recorder ) {
+		if ( mRendererHUD->recording() ) {
+			mRendererHUD->setRecording( false );
+		}
+		return;
+	}
+	if ( not mRendererHUD->recording() ) {
+		mRendererHUD->setRecording( true );
+		return;
+	}
+	std::vector<uint8_t> frame;
+	mRendererHUD->TakeRecord( frame );
+	if ( not recorder->WriteHUD( Board::GetTicks(), frame ) ) {
+		// Restart from scratch so that the first written frame carries the setup and all resource definitions
+		mRendererHUD->setRecording( false );
+	}
 }
 
 

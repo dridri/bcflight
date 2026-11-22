@@ -30,6 +30,7 @@ public:
 	virtual void WriteSample( uint32_t track_id, uint64_t record_time_us, void* buf, uint32_t buflen, bool keyframe = false ) = 0;
 
 	virtual void WriteGyro( uint64_t record_time_us, const Vector3f& gyro, const Vector3f& accel = Vector3f() ) = 0;
+	virtual bool WriteHUD( uint64_t record_time_us, std::vector<uint8_t>& frame ) { return false; }
 
 	static const std::set<Recorder*>& recorders();
 

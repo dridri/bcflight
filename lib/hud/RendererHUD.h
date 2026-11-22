@@ -21,6 +21,7 @@
 
 #include <GLES2/gl2.h>
 #include <vector>
+#include <map>
 #include <string>
 #include <cstring>
 #include "Vector.h"
@@ -163,6 +164,14 @@ public:
 	Font* defaultFont() { return mDefaultFont; }
 	bool nightMode() { return mNightMode; }
 
+	// Draw calls recording, replayed offline by hud_replay
+	void setRecording( bool enabled );
+	bool recording() const { return mRecording; }
+	void TakeRecord( std::vector<uint8_t>& out );
+	void Replay( const uint8_t* data, size_t size, const std::string& root );
+	void setReplayStretch( const Vector2f& stretch ) { mReplayStretch = stretch; }
+	static bool ReadRecordSetup( const uint8_t* data, size_t size, float* ratio, uint32_t* fontsize, std::string* fontpath );
+
 protected:
 	typedef struct {
 		float u, v;
@@ -214,6 +223,14 @@ protected:
 
 	void DrawArrays( RendererHUD::Shader& shader, int mode, uint32_t ofs, uint32_t count, const Vector2f& offset = Vector2f() );
 
+	template<typename T> void RecordPut( const T& v );
+	void RecordPut( const std::string& s );
+	void RecordPut( const Vector4f& v );
+	void RecordState();
+	uint16_t RecordFont( Font* font );
+	uint16_t RecordImage( Texture* tex );
+	Vector2f ReplayShift( float x, float y ) const;
+
 	uint32_t mDisplayWidth;
 	uint32_t mDisplayHeight;
 	uint32_t mWidth;
@@ -260,6 +277,19 @@ protected:
 	float mWhiteBalanceTick;
 	uint32_t mLastPhotoID;
 	float mPhotoTick;
+
+	float mRatio;
+	std::map< const Font*, std::pair< std::string, uint32_t > > mFontSources;
+	std::map< const Texture*, std::string > mImageSources;
+	bool mRecording;
+	bool mRecordSetupDone;
+	bool mRecordNightMode;
+	std::vector< uint8_t > mRecord;
+	std::map< const void*, uint16_t > mRecordIds;
+	uint16_t mRecordNextId;
+	std::map< uint16_t, Font* > mReplayFonts;
+	std::map< uint16_t, Texture* > mReplayImages;
+	Vector2f mReplayStretch;
 };
 
 #endif // RENDERERHUD_H

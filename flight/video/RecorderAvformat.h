@@ -22,6 +22,7 @@ public:
 	virtual void WriteSample( uint32_t track_id, uint64_t record_time_us, void* buf, uint32_t buflen, bool keyframe = false );
 
 	virtual void WriteGyro( uint64_t record_time_us, const Vector3f& gyro, const Vector3f& accel = Vector3f() );
+	virtual bool WriteHUD( uint64_t record_time_us, std::vector<uint8_t>& frame );
 
 protected:
 	typedef struct {
@@ -60,6 +61,7 @@ protected:
 
 	bool run();
 	void WriteSample( PendingSample* sample );
+	void WritePendingHUD();
 
 	LUA_PROPERTY("base_directory") string mBaseDirectory;
 	uint32_t mRecordId;
@@ -84,6 +86,9 @@ protected:
 	FILE* mGyroFile;
 	std::mutex mGyroMutex;
 	std::list< PendingGyro* > mPendingGyros;
+	FILE* mHUDFile;
+	std::mutex mHUDMutex;
+	std::list< std::pair< uint64_t, std::vector<uint8_t> > > mPendingHUD;
 
 	bool mConsumerRegistered;
 };
