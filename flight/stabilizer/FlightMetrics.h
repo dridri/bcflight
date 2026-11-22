@@ -5,6 +5,7 @@
 #include <Thread.h>
 #include "Vector.h"
 #include "BiquadFilter.h"
+#include "StepResponse.h"
 
 class FlightMetrics : public Thread
 {
@@ -17,6 +18,9 @@ public:
 		Vector3f integral;
 		float saturation;
 		float thrust;
+		Vector3f setpoint;
+		uint8_t excitationAxis;
+		float excitation;
 	} Sample;
 
 	typedef struct {
@@ -30,6 +34,8 @@ public:
 		Vector3f integral;
 		float saturated;
 		float thrust;
+		uint8_t responseAxis;
+		StepResponse::Result response;
 	} Summary;
 
 	FlightMetrics( float window = 1.0f );
@@ -63,6 +69,8 @@ private:
 	BiquadFilter<Vector3f> mHighHigh;
 	BiquadFilter<Vector3f> mHighLow;
 	BiquadFilter<Vector3f> mVibration;
+	StepResponse mResponse;
+	uint8_t mResponseAxis;
 
 	uint32_t mCount;
 	float mDuration;

@@ -1033,6 +1033,21 @@ bool Controller::run()
 				do_response = true;
 				break;
 			}
+			case SET_EXCITATION : {
+				RateExcitation::Params p = RateExcitation::Params();
+				if ( command.ReadU8( &p.axis ) == 0 or command.ReadU8( &p.cycles ) == 0 or command.ReadFloat( &p.amplitude ) == 0 or command.ReadFloat( &p.pulse ) == 0 or command.ReadFloat( &p.period ) == 0 or command.ReadFloat( &p.stickLimit ) == 0 ) {
+					break;
+				}
+				p = mMain->stabilizer()->setExcitation( p );
+				response.WriteU8( p.axis );
+				response.WriteU8( p.cycles );
+				response.WriteFloat( p.amplitude );
+				response.WriteFloat( p.pulse );
+				response.WriteFloat( p.period );
+				response.WriteFloat( p.stickLimit );
+				do_response = true;
+				break;
+			}
 			case HORIZON_OFFSET : {
 				response.WriteFloat( mMain->stabilizer()->horizonOffset().x );
 				response.WriteFloat( mMain->stabilizer()->horizonOffset().y );
@@ -1584,6 +1599,18 @@ bool Controller::TelemetryRun()
 		}
 		telemetry.WriteFloat( metrics.saturated );
 		telemetry.WriteFloat( metrics.thrust );
+		if ( metrics.responseAxis != 0 ) {
+			telemetry.WriteU16( EXCITATION_RESPONSE );
+			telemetry.WriteU8( metrics.responseAxis );
+			telemetry.WriteU8( (uint8_t)mMain->stabilizer()->excitationState() );
+			telemetry.WriteU8( (uint8_t)metrics.response.cycles );
+			telemetry.WriteU8( (uint8_t)metrics.response.rejected );
+			telemetry.WriteFloat( metrics.response.amplitude );
+			telemetry.WriteFloat( metrics.response.rise );
+			telemetry.WriteFloat( metrics.response.overshoot );
+			telemetry.WriteFloat( metrics.response.error );
+			telemetry.WriteFloat( metrics.response.residual );
+		}
 	}
 
 	if ( mTelemetryFull ) {

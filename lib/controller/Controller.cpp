@@ -53,6 +53,7 @@ Controller::Controller( Link* link, bool spectate )
 	, mDroneRxLevel( 0 )
 	, mNightMode( false )
 	, mFlightMetrics{}
+	, mExcitationResponse{}
 	, mCameraMissing( false )
 	, mUpdateFrequency( 100 )
 	, mDroneConnected( false )
@@ -652,6 +653,28 @@ bool Controller::RxRun()
 				m.saturated = telemetry.ReadFloat();
 				m.thrust = telemetry.ReadFloat();
 				mFlightMetrics = m;
+				break;
+			}
+			case EXCITATION_RESPONSE : {
+				ExcitationResponse r;
+				r.axis = telemetry.ReadU8();
+				r.state = telemetry.ReadU8();
+				r.cycles = telemetry.ReadU8();
+				r.rejected = telemetry.ReadU8();
+				r.amplitude = telemetry.ReadFloat();
+				r.rise = telemetry.ReadFloat();
+				r.overshoot = telemetry.ReadFloat();
+				r.error = telemetry.ReadFloat();
+				r.residual = telemetry.ReadFloat();
+				mExcitationResponse = r;
+				break;
+			}
+			case SET_EXCITATION : {
+				(void)telemetry.ReadU8();
+				(void)telemetry.ReadU8();
+				for ( int i = 0; i < 4; i++ ) {
+					(void)telemetry.ReadFloat();
+				}
 				break;
 			}
 			case STABILIZER_FREQUENCY : {

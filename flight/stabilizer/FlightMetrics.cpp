@@ -19,6 +19,7 @@ FlightMetrics::FlightMetrics( float window )
 	, mHighHigh( Q, 10.0f, BiquadFilter<Vector3f>::HPF )
 	, mHighLow( Q, 100.0f, BiquadFilter<Vector3f>::LPF )
 	, mVibration( Q, 100.0f, BiquadFilter<Vector3f>::HPF )
+	, mResponseAxis( 0 )
 	, mCount( 0 )
 	, mDuration( 0.0f )
 	, mSaturatedCount( 0 )
@@ -84,6 +85,7 @@ void FlightMetrics::ResetFilters()
 	mHighHigh.reset();
 	mHighLow.reset();
 	mVibration.reset();
+	mResponse.Reset();
 }
 
 
@@ -103,6 +105,14 @@ void FlightMetrics::Process( const Sample& s )
 	if ( mSettle > 0.0f ) {
 		mSettle -= s.dt;
 		return;
+	}
+
+	if ( s.excitationAxis != mResponseAxis ) {
+		mResponse.Reset();
+		mResponseAxis = s.excitationAxis;
+	}
+	if ( mResponseAxis >= 1 and mResponseAxis <= 3 ) {
+		mResponse.Process( s.excitation, s.error[mResponseAxis - 1], s.setpoint[mResponseAxis - 1], s.dt );
 	}
 
 	mCount++;
@@ -138,16 +148,23 @@ void FlightMetrics::Publish()
 	s.integral = mSumIntegral / (float)mCount;
 	s.saturated = (float)mSaturatedCount / (float)mCount;
 	s.thrust = mSumThrust / (float)mCount;
+	s.responseAxis = mResponseAxis;
+	s.response = mResponse.Collect();
 
 	mSummaryMutex.lock();
 	mSummary = s;
 	mSequence++;
 	mSummaryMutex.unlock();
 
-	const std::string keys[6] = { "Metrics:errorLow", "Metrics:errorMid", "Metrics:errorHigh", "Metrics:vibration", "Metrics:integral", "Metrics:extras" };
-	const Vector4f values[6] = { s.errorLow, s.errorMid, s.errorHigh, s.vibration, s.integral, Vector4f( s.saturated, s.thrust, (float)s.samples, (float)s.dropped ) };
+	const StepResponse::Result& r = s.response;
+	bool response = r.cycles + r.rejected > 0;
+	static const std::string keys[8] = { "Metrics:errorLow", "Metrics:errorMid", "Metrics:errorHigh", "Metrics:vibration", "Metrics:integral", "Metrics:extras", "Metrics:response", "Metrics:responseInfo" };
+	const Vector4f values[8] = {
+		s.errorLow, s.errorMid, s.errorHigh, s.vibration, s.integral, Vector4f( s.saturated, s.thrust, (float)s.samples, (float)s.dropped ),
+		Vector4f( r.rise, r.overshoot, r.error, r.residual ), Vector4f( (float)s.responseAxis, (float)r.cycles, (float)r.rejected, r.amplitude )
+	};
 	if ( Main::instance()->blackbox() ) {
-		Main::instance()->blackbox()->Enqueue( keys, values, 6 );
+		Main::instance()->blackbox()->Enqueue( keys, values, response ? 8 : 6 );
 	}
 
 	mCount = 0;

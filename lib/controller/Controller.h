@@ -188,6 +188,19 @@ public:
 	} FlightMetrics;
 	DECL_RO_VAR( FlightMetrics, FlightMetrics, flightMetrics );
 
+	typedef struct {
+		uint8_t axis;
+		uint8_t state;
+		uint8_t cycles;
+		uint8_t rejected;
+		float amplitude;
+		float rise;
+		float overshoot;
+		float error;
+		float residual;
+	} ExcitationResponse;
+	DECL_RO_VAR( ExcitationResponse, ExcitationResponse, excitationResponse );
+
 	void MotorTest( uint32_t id );
 	void MotorsBeep( bool enabled );
 	

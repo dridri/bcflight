@@ -97,6 +97,7 @@ map< ControllerBase::Cmd, string > ControllerBase::mCommandsNames = {
 	{ ControllerBase::SET_OUTER_PID_I, "0x5A" },
 	{ ControllerBase::SET_OUTER_PID_D, "0x5B" },
 	{ ControllerBase::SET_HORIZON_OFFSET, "Set horizon offset" },
+	{ ControllerBase::SET_EXCITATION, "Set excitation" },
 	// Video
 	{ ControllerBase::VIDEO_START_RECORD, "Start video record" },
 	{ ControllerBase::VIDEO_STOP_RECORD, "Stop video record" },

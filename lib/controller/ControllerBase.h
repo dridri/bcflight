@@ -158,6 +158,7 @@ public:
 		RX_LEVEL = 0x38,
 		STABILIZER_FREQUENCY = 0x39,
 		FLIGHT_METRICS = 0x3A,
+		EXCITATION_RESPONSE = 0x3B,
 
 		// Setters
 		SET_ROLL = 0x40,
@@ -180,6 +181,7 @@ public:
 		SET_OUTER_PID_I = 0x5A,
 		SET_OUTER_PID_D = 0x5B,
 		SET_HORIZON_OFFSET = 0x5C,
+		SET_EXCITATION = 0x5D,
 
 		// Video controls (all are SHORT_COMMAND)
 		VIDEO_PAUSE = 0xA0,

@@ -19,9 +19,11 @@
 #ifndef STABILIZER_H
 #define STABILIZER_H
 
+#include <atomic>
 #include <Frame.h>
 #include "PID.h"
 #include "RunawayTakeoff.h"
+#include "RateExcitation.h"
 
 class Main;
 class FlightMetrics;
@@ -63,6 +65,8 @@ public:
 
 	virtual bool armed() const;
 	virtual bool runawayTakeoff() const;
+	RateExcitation::Params setExcitation( const RateExcitation::Params& params );
+	RateExcitation::State excitationState() const;
 	virtual float thrust() const;
 	virtual const Vector3f& RPY() const;
 	virtual const Vector3f& filteredRPYDerivative() const;
@@ -127,6 +131,9 @@ protected:
 	LUA_PROPERTY("runaway_takeoff") bool mRunawayTakeoffEnabled;
 	RunawayTakeoff mRunawayTakeoff;
 	bool mRunawayTakeoffTriggered;
+	RateExcitation mExcitation;
+	RateExcitation::Params mExcitationRequest;
+	std::atomic<bool> mExcitationRequested;
 	Vector4f mExpo;
 	Vector3f mRPY;
 	Vector3f mLastRPY;

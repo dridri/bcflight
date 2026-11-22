@@ -32,6 +32,8 @@ constexpr float lerp(float a, float b, float t) {
 	return a + t * (b - a);
 }
 
+static const float MIN_COMMAND_INTERVAL = 0.005f;
+
 
 Stabilizer::Stabilizer()
 	: mMain( Main::instance() )
@@ -67,6 +69,8 @@ Stabilizer::Stabilizer()
 	, mArmed( false )
 	, mRunawayTakeoffEnabled( true )
 	, mRunawayTakeoffTriggered( false )
+	, mExcitationRequest( RateExcitation::Params() )
+	, mExcitationRequested( false )
 	, mFilteredRPYDerivative( Vector3f() )
 	, mLockState( 0 )
 	, mHorizonMultiplier( Vector3f( 15.0f, 15.0f, 1.0f ) )
@@ -109,7 +113,6 @@ void Stabilizer::setFrame( Frame* frame )
 void Stabilizer::setRollP( float p )
 {
 	mRateRollPID.setP( p );
-	Board::SaveRegister( "PID:Roll:P", to_string( p ) );
 	LogPIDs();
 }
 
@@ -117,7 +120,6 @@ void Stabilizer::setRollP( float p )
 void Stabilizer::setRollI( float i )
 {
 	mRateRollPID.setI( i );
-	Board::SaveRegister( "PID:Roll:I", to_string( i ) );
 	LogPIDs();
 }
 
@@ -125,7 +127,6 @@ void Stabilizer::setRollI( float i )
 void Stabilizer::setRollD( float d )
 {
 	mRateRollPID.setD( d );
-	Board::SaveRegister( "PID:Roll:D", to_string( d ) );
 	LogPIDs();
 }
 
@@ -139,7 +140,6 @@ Vector3f Stabilizer::getRollPID() const
 void Stabilizer::setPitchP( float p )
 {
 	mRatePitchPID.setP( p );
-	Board::SaveRegister( "PID:Pitch:P", to_string( p ) );
 	LogPIDs();
 }
 
@@ -147,7 +147,6 @@ void Stabilizer::setPitchP( float p )
 void Stabilizer::setPitchI( float i )
 {
 	mRatePitchPID.setI( i );
-	Board::SaveRegister( "PID:Pitch:I", to_string( i ) );
 	LogPIDs();
 }
 
@@ -155,7 +154,6 @@ void Stabilizer::setPitchI( float i )
 void Stabilizer::setPitchD( float d )
 {
 	mRatePitchPID.setD( d );
-	Board::SaveRegister( "PID:Pitch:D", to_string( d ) );
 	LogPIDs();
 }
 
@@ -169,7 +167,6 @@ Vector3f Stabilizer::getPitchPID() const
 void Stabilizer::setYawP( float p )
 {
 	mRateYawPID.setP( p );
-	Board::SaveRegister( "PID:Yaw:P", to_string( p ) );
 	LogPIDs();
 }
 
@@ -177,7 +174,6 @@ void Stabilizer::setYawP( float p )
 void Stabilizer::setYawI( float i )
 {
 	mRateYawPID.setI( i );
-	Board::SaveRegister( "PID:Yaw:I", to_string( i ) );
 	LogPIDs();
 }
 
@@ -185,7 +181,6 @@ void Stabilizer::setYawI( float i )
 void Stabilizer::setYawD( float d )
 {
 	mRateYawPID.setD( d );
-	Board::SaveRegister( "PID:Yaw:D", to_string( d ) );
 	LogPIDs();
 }
 
@@ -276,6 +271,21 @@ bool Stabilizer::runawayTakeoff() const
 }
 
 
+RateExcitation::Params Stabilizer::setExcitation( const RateExcitation::Params& params )
+{
+	mExcitationRequested = false;
+	mExcitationRequest = RateExcitation::Limit( params );
+	mExcitationRequested = true;
+	return mExcitationRequest;
+}
+
+
+RateExcitation::State Stabilizer::excitationState() const
+{
+	return mExcitation.state();
+}
+
+
 float Stabilizer::thrust() const
 {
 	return mThrust;
@@ -340,7 +350,8 @@ void Stabilizer::setRoll( float value, float dt )
 {
 	// Feed-forward : derivative of the setpoint, computed at command rate (dt = command interval).
 	// dt <= 0 marks a discontinuous/raw set : no anticipation.
-	mCommandDerivative.x = ( dt > 0.0f ) ? ( value - mLastRPY.x ) / dt : 0.0f;
+	// Commands queued behind a stalled command thread are handled back to back : dt is floored.
+	mCommandDerivative.x = ( dt > 0.0f ) ? ( value - mLastRPY.x ) / std::max( dt, MIN_COMMAND_INTERVAL ) : 0.0f;
 	mLastRPY.x = value;
 	mRPY.x = value;
 }
@@ -348,7 +359,7 @@ void Stabilizer::setRoll( float value, float dt )
 
 void Stabilizer::setPitch( float value, float dt )
 {
-	mCommandDerivative.y = ( dt > 0.0f ) ? ( value - mLastRPY.y ) / dt : 0.0f;
+	mCommandDerivative.y = ( dt > 0.0f ) ? ( value - mLastRPY.y ) / std::max( dt, MIN_COMMAND_INTERVAL ) : 0.0f;
 	mLastRPY.y = value;
 	mRPY.y = value;
 }
@@ -356,7 +367,7 @@ void Stabilizer::setPitch( float value, float dt )
 
 void Stabilizer::setYaw( float value, float dt )
 {
-	mCommandDerivative.z = ( dt > 0.0f ) ? ( value - mLastRPY.z ) / dt : 0.0f;
+	mCommandDerivative.z = ( dt > 0.0f ) ? ( value - mLastRPY.z ) / std::max( dt, MIN_COMMAND_INTERVAL ) : 0.0f;
 	mLastRPY.z = value;
 	mRPY.z = value;
 }
@@ -373,7 +384,16 @@ void Stabilizer::Update( IMU* imu, float dt )
 {
 	Vector3f rate_control = Vector3f();
 
+	if ( mExcitationRequested.exchange( false ) ) {
+		if ( mExcitationRequest.axis == 0 ) {
+			mExcitation.Stop();
+		} else {
+			mExcitation.Start( mExcitationRequest );
+		}
+	}
+
 	if ( mLockState >= 1 ) {
+		mExcitation.Abort( RateExcitation::StoppedByFlight );
 		mLockState = 2;
 		return;
 	}
@@ -387,11 +407,13 @@ void Stabilizer::Update( IMU* imu, float dt )
 	}
 
 	if ( not mArmed or mRunawayTakeoffTriggered ) {
+		mExcitation.Abort( RateExcitation::StoppedByFlight );
 		return;
 	}
 
 	// We didn't take off yet (or really close to ground just after take-off), so we bypass stabilization, and just return
 	if ( mFrame->airMode() == false and mThrust <= 0.15f ) {
+		mExcitation.Abort( RateExcitation::StoppedByFlight );
 		mFrame->Stabilize( Vector3f( 0.0f, 0.0f, 0.0f ), mThrust, dt );
 		return;
 	}
@@ -451,6 +473,17 @@ void Stabilizer::Update( IMU* imu, float dt )
 			rate_control = mRPY * mRateFactor;
 			break;
 		}
+	}
+
+	Vector3f setpoint = rate_control;
+	float excitation = 0.0f;
+	if ( mMode != Rate or mThrust <= 0.15f ) {
+		mExcitation.Abort( RateExcitation::StoppedByFlight );
+	}
+	uint8_t excitationAxis = mExcitation.axis();
+	if ( excitationAxis != 0 ) {
+		excitation = mExcitation.Update( setpoint[excitationAxis - 1], dt );
+		rate_control[excitationAxis - 1] += excitation;
 	}
 
 	float satHigh = mFrame->motors()->at(0)->speed();
@@ -535,11 +568,11 @@ void Stabilizer::Update( IMU* imu, float dt )
 	Vector3f ratePID = Vector3f( mRateRollPID.state(), mRatePitchPID.state(), mRateYawPID.state() ) + rateFF;
 	Vector3f rateIntegral( mRateRollPID.integral(), mRatePitchPID.integral(), mRateYawPID.integral() );
 
-	static const std::string keys[4] = { "Stabilizer:ratePID", "Stabilizer:rateIntegral", "Stabilizer:extras", "Stabilizer:rateFF" };
-	const Vector4f values[4] = { ratePID, rateIntegral, Vector3f( mAntigravityThrustAccum, motorSaturation, antiWindupValue ), rateFF };
-	Main::instance()->blackbox()->Enqueue( keys, values, 4 );
+	static const std::string keys[5] = { "Stabilizer:ratePID", "Stabilizer:rateIntegral", "Stabilizer:extras", "Stabilizer:rateFF", "Stabilizer:excitation" };
+	const Vector4f values[5] = { ratePID, rateIntegral, Vector3f( mAntigravityThrustAccum, motorSaturation, antiWindupValue ), rateFF, Vector4f( (float)excitationAxis, excitation, (float)mExcitation.state(), 0.0f ) };
+	Main::instance()->blackbox()->Enqueue( keys, values, excitationAxis != 0 ? 5 : 4 );
 
-	mMetrics->Push( { Board::GetTicks(), dt, Vector3f( deltaR, deltaP, deltaY ), imu->gyroscope(), rateIntegral, motorSaturation, thrust } );
+	mMetrics->Push( { Board::GetTicks(), dt, Vector3f( deltaR, deltaP, deltaY ), imu->gyroscope(), rateIntegral, motorSaturation, thrust, setpoint, excitationAxis, excitation } );
 
 	if ( mRunawayTakeoffEnabled and mRunawayTakeoff.Update( ratePID, imu->gyroscope(), rate_control, thrust, dt ) ) {
 		gError() << "Runaway takeoff detected, disarming";
