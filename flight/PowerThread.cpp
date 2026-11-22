@@ -20,6 +20,7 @@
 #include "Main.h"
 #include "PowerThread.h"
 #include "Config.h"
+#include "BlackBox.h"
 #include <Sensor.h>
 #include <Voltmeter.h>
 #include <CurrentSensor.h>
@@ -280,6 +281,10 @@ bool PowerThread::run()
 #ifdef SYSTEM_NAME_Linux
 	mCapacityMutex.unlock();
 #endif
+
+	static const string key = "PowerThread:battery";
+	const float values[5] = { volt, mVBat, current, mCurrentTotal, mBatteryLevel };
+	mMain->blackbox()->Enqueue( key, values, 5 );
 
 	return true;
 }
