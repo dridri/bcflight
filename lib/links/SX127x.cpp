@@ -7,6 +7,7 @@
 #include <GPIO.h>
 #include <Board.h>
 #include <cmath>
+#include <cstdint>
 
 #define min( a, b ) ( ( (a) < (b) ) ? (a) : (b) )
 #define max( a, b ) ( ( (a) > (b) ) ? (a) : (b) )
@@ -16,6 +17,11 @@
 #define XTAL_FREQ 32000000
 #define FREQ_STEP 61.03515625f
 #define PACKET_SIZE 32
+#define SLOT_MARGIN_US 1500
+#define SLOT_LATENCY_US 1500
+#define SLOT_MAX_MISSES 8
+#define SLOT_TURNAROUND_US 800
+#define TX_QUEUE_MAX 64
 // #define MAX_BLOCK_ID 256
 #define MAX_BLOCK_ID 128
 
@@ -166,6 +172,7 @@ SX127x::SX127x()
 	, mFdev( 200000 )
 	, mRSSI( 0 )
 	, mRxQuality( 0 )
+	, mRxQualitySmooth( 0.0f )
 	, mPerfTicks( 0 )
 	, mPerfLastRxBlock( 0 )
 	, mPerfValidBlocks( 0 )
@@ -177,6 +184,15 @@ SX127x::SX127x()
 	, mDiversityIrqPin( -1 )
 	, mDiversityLedPin( -1 )
 	, mTXBlockID( 0 )
+	, mSlotTx( false )
+	, mLastRxTick( 0 )
+	, mLastRxAirTime( 0 )
+	, mRxAirTime( 0 )
+	, mRxPeriod( 0 )
+	, mRxPeriodWindowMin( UINT64_MAX )
+	, mRxPeriodWindowStart( 0 )
+	, mSlotMisses( 0 )
+	, mLastTxEndTick( 0 )
 {
 	mDropBroken = false; // TEST (using custom CRC instead)
 
@@ -589,7 +605,6 @@ void SX127x::startReceiving( SPI* spi )
 
 void SX127x::startTransmitting()
 {
-	mInterruptMutex.lock();
 	if ( mDiversitySpi ) {
 		setOpMode( dynamic_cast<SPI*>(mDiversitySpi), RF_OPMODE_STANDBY );
 	}
@@ -607,7 +622,130 @@ void SX127x::startTransmitting()
 	}
 
 	setOpMode( dynamic_cast<SPI*>(mSPI), RF_OPMODE_TRANSMITTER );
-	mInterruptMutex.unlock();
+}
+
+
+void SX127x::sendFrame( const uint8_t* frame, uint32_t len, bool last )
+{
+	uint8_t tx[64];
+	uint8_t rx[64];
+	memset( tx, 0, sizeof(tx) );
+	memset( rx, 0, sizeof(rx) );
+
+	mSending = true;
+	mSendingEnd = last;
+	mSendTime = TICKS;
+
+	if ( mModem == LoRa ) {
+		writeRegister( REG_LR_PAYLOADLENGTH, len );
+		writeRegister( REG_LR_FIFOTXBASEADDR, 0 );
+		writeRegister( REG_LR_FIFOADDRPTR, 0 );
+		tx[0] = REG_LR_FIFO | 0x80;
+		memcpy( &tx[1], frame, len );
+	} else {
+		writeRegister( REG_FIFOTHRESH, RF_FIFOTHRESH_TXSTARTCONDITION_FIFOTHRESH );
+		tx[0] = REG_FIFO | 0x80;
+		tx[1] = len;
+		memcpy( &tx[2], frame, len );
+	}
+
+	setOpMode( dynamic_cast<SPI*>(mSPI), RF_OPMODE_STANDBY );
+	if ( mDiversitySpi ) {
+		setOpMode( dynamic_cast<SPI*>(mDiversitySpi), RF_OPMODE_STANDBY );
+	}
+	if ( mModem == FSK ) {
+		writeRegister( REG_IRQFLAGS2, RF_IRQFLAGS2_FIFOOVERRUN );
+	}
+	dynamic_cast<SPI*>(mSPI)->Transfer( tx, rx, len + 1 + ( mModem == FSK ) );
+	startTransmitting();
+}
+
+
+uint64_t SX127x::airTime( uint32_t bytes ) const
+{
+	const uint32_t overhead = 2 + 2 + 1 + ( mDropBroken ? 2 : 0 );
+	return (uint64_t)( bytes + overhead ) * 8 * 1000000ULL / max( mBitrate, 1200U );
+}
+
+
+uint32_t SX127x::fragmentPayload()
+{
+	const uint32_t maxPayload = PACKET_SIZE - sizeof(Header);
+	if ( not mSlotTx or mRxPeriod == 0 ) {
+		return maxPayload;
+	}
+	int64_t gap = (int64_t)mRxPeriod - (int64_t)mRxAirTime - SLOT_MARGIN_US - SLOT_LATENCY_US;
+	int64_t bytes = gap * mBitrate / 8000000 - ( 2 + 2 + 1 + ( mDropBroken ? 2 : 0 ) ) - (int64_t)sizeof(Header);
+	return (uint32_t)max( (int64_t)8, min( (int64_t)maxPayload, bytes ) );
+}
+
+
+void SX127x::updateSlotTiming( uint64_t tick, uint32_t len )
+{
+	uint64_t air = airTime( len );
+	if ( mLastRxTick != 0 ) {
+		uint64_t interval = tick - mLastRxTick;
+		if ( interval < 1000 ) {
+			return;
+		}
+		if ( interval < 1000000 ) {
+			mRxPeriodWindowMin = min( mRxPeriodWindowMin, interval );
+		}
+	}
+	if ( tick - mRxPeriodWindowStart > 1000000 ) {
+		if ( mRxPeriodWindowMin != UINT64_MAX ) {
+			mRxPeriod = mRxPeriodWindowMin;
+		}
+		mRxPeriodWindowMin = UINT64_MAX;
+		mRxPeriodWindowStart = tick;
+	}
+	mLastRxTick = tick;
+	mLastRxAirTime = air;
+	mRxAirTime = max( air, mRxAirTime - mRxAirTime / 64 );
+}
+
+
+bool SX127x::trySlotSend( bool afterRx )
+{
+	if ( mSending or mLastRxTick == 0 ) {
+		return false;
+	}
+
+	mTxQueueMutex.lock();
+	if ( mTxQueue.empty() ) {
+		mTxQueueMutex.unlock();
+		return false;
+	}
+	const std::vector<uint8_t>& data = mTxQueue.front().data;
+	uint64_t now = Board::GetTicks();
+	uint64_t start = max( now, max( mLastRxTick, mLastTxEndTick ) + SLOT_TURNAROUND_US );
+	uint64_t end = start + airTime( data.size() ) + SLOT_MARGIN_US;
+	bool fits = false;
+	if ( mRxPeriod > 0 ) {
+		fits = ( end <= mLastRxTick - mLastRxAirTime + mRxPeriod );
+	} else {
+		fits = ( now - mLastRxTick < SLOT_MARGIN_US );
+	}
+	if ( afterRx ) {
+		if ( not fits and ++mSlotMisses >= SLOT_MAX_MISSES ) {
+			fits = true;
+		}
+	}
+	if ( not fits ) {
+		mTxQueueMutex.unlock();
+		return false;
+	}
+	mSlotMisses = 0;
+	Frame frame = mTxQueue.front();
+	mTxQueue.pop_front();
+	mTxQueueMutex.unlock();
+
+	now = Board::GetTicks();
+	if ( start > now ) {
+		usleep( start - now );
+	}
+	sendFrame( frame.data.data(), frame.data.size(), true );
+	return true;
 }
 
 
@@ -671,10 +809,11 @@ void SX127x::PerfUpdate()
 	mPerfMutex.unlock();
 
 	uint32_t receivedBlocks = mPerfTotalBlocks - mPerfMissedBlocks;
-	int32_t qual = min( 100, 100 * receivedBlocks / mPerfTotalBlocks );
+	float qual = mPerfTotalBlocks > 0 ? min( 100.0f, 100.0f * receivedBlocks / mPerfTotalBlocks ) : 0.0f;
 	// mRxQuality = qual;
 	// Smoothing RxQuality to avoid big variations
-	mRxQuality = int32_t( float(mRxQuality) * 0.8 + float(qual) * 0.2 );
+	mRxQualitySmooth = mRxQualitySmooth * 0.8f + qual * 0.2f;
+	mRxQuality = int32_t( mRxQualitySmooth + 0.5f );
 }
 
 
@@ -697,6 +836,13 @@ SyncReturn SX127x::Read( void* pRet, uint32_t len, int32_t timeout )
 		if ( timeout > 0 and TICKS - started_waiting_at > (uint32_t)timeout ) {
 			timedout = true;
 			break;
+		}
+		if ( mSending and ( TICKS - mSendTime ) * 1000 > 2 * airTime( PACKET_SIZE ) + SLOT_MARGIN_US ) {
+			mInterruptMutex.lock();
+			if ( mSending and ( TICKS - mSendTime ) * 1000 > 2 * airTime( PACKET_SIZE ) + SLOT_MARGIN_US ) {
+				startReceiving();
+			}
+			mInterruptMutex.unlock();
 		}
 		PerfUpdate();
 		usleep( 50 );
@@ -739,10 +885,12 @@ SyncReturn SX127x::Read( void* pRet, uint32_t len, int32_t timeout )
 SyncReturn SX127x::Write( const void* data, uint32_t len, bool ack, int32_t timeout )
 {
 	// fDebug( data, len, ack, timeout );
-// 	while ( mSending ) {
-// 		usleep( 10 );
-// 	}
-	mSending = true;
+	if ( len == 0 ) {
+		return 0;
+	}
+
+	const uint64_t txTimeout = 2 * airTime( PACKET_SIZE );
+	const uint32_t payload = fragmentPayload();
 
 	uint8_t buf[PACKET_SIZE];
 	memset( buf, 0, sizeof(buf) );
@@ -751,9 +899,9 @@ SyncReturn SX127x::Write( const void* data, uint32_t len, bool ack, int32_t time
 	mTXBlockID = ( mTXBlockID + 1 ) % MAX_BLOCK_ID;
 	header->block_id = mTXBlockID;
 
-	uint8_t packets_count = (uint8_t)std::ceil( (float)len / (float)( PACKET_SIZE - sizeof(Header) ) );
+	uint8_t packets_count = (uint8_t)std::ceil( (float)len / (float)payload );
 	uint8_t header_len = sizeof(Header);
-	if ( len <= PACKET_SIZE - sizeof(Header) ) {
+	if ( len <= payload ) {
 		header->small_packet = 1;
 		header_len = sizeof(HeaderMini);
 		HeaderMini* small_header = (HeaderMini*)buf;
@@ -763,71 +911,47 @@ SyncReturn SX127x::Write( const void* data, uint32_t len, bool ack, int32_t time
 		header->packets_count = packets_count;
 	}
 
+	std::list<Frame> frames;
 	uint32_t offset = 0;
 	for ( uint8_t packet = 0; packet < packets_count; packet++ ) {
-		uint32_t plen = PACKET_SIZE - header_len;
-		if ( offset + plen > len ) {
-			plen = len - offset;
-		}
+		uint32_t plen = min( payload + sizeof(Header) - header_len, len - offset );
 
 		memcpy( buf + header_len, (uint8_t*)data + offset, plen );
 		if ( header->small_packet == 0 ) {
 			header->crc = crc8( (uint8_t*)data + offset, plen );
 		}
-
-// 		for ( int32_t retry = 0; retry < mRetries; retry++ )
-		{
-// 			while ( mSending ) {
-// 				usleep( 1 );
-// 			}
-			uint8_t tx[64];
-			uint8_t rx[64];
-			memset( tx, 0, sizeof(tx) );
-			memset( rx, 0, sizeof(rx) );
-
-			if ( mModem == LoRa ) {
-				writeRegister( REG_LR_PAYLOADLENGTH, plen + header_len );
-				writeRegister( REG_LR_FIFOTXBASEADDR, 0 );
-				writeRegister( REG_LR_FIFOADDRPTR, 0 );
-
-				tx[0] = REG_LR_FIFO | 0x80;
-				memcpy( &tx[1], buf, plen + header_len );
-			} else {
-				// writeRegister( REG_FIFOTHRESH, RF_FIFOTHRESH_TXSTARTCONDITION_FIFOTHRESH | ( plen + header_len ) );
-				writeRegister( REG_FIFOTHRESH, RF_FIFOTHRESH_TXSTARTCONDITION_FIFOTHRESH );
-
-				tx[0] = REG_FIFO | 0x80;
-				tx[1] = plen + header_len;
-				memcpy( &tx[2], buf, plen + header_len );
-			}
-
-			mSendingEnd = false;
-/*
-			if ( header->small_packet ) {
-				HeaderMini* small_header = (HeaderMini*)buf;
-				printf( "Sending [%u] { %d } [%d bytes]\n", plen + header_len, small_header->block_id, plen );
-			} else {
-				printf( "Sending [%u] { %d %d %d } [%d bytes]\n", plen + header_len, header->block_id, header->packet_id, header->packets_count, plen );
-			}
-*/
-			mSendingEnd = true;
-			mSendTime = TICKS;
-			setOpMode( dynamic_cast<SPI*>(mSPI), RF_OPMODE_STANDBY );
-			if ( mDiversitySpi ) {
-				setOpMode( dynamic_cast<SPI*>(mDiversitySpi), RF_OPMODE_STANDBY );
-			}
-			dynamic_cast<SPI*>(mSPI)->Transfer( tx, rx, plen + header_len + 1 + ( mModem == FSK ) );
-			startTransmitting();
-
-			// while ( mModem == LoRa and mSending ) {
-			// 	usleep( 1 );
-			// }
-		}
+		frames.push_back( { mTXBlockID, std::vector<uint8_t>( buf, buf + header_len + plen ) } );
 
 		if ( header->small_packet == 0 ) {
 			header->packet_id++;
 		}
 		offset += plen;
+	}
+
+	if ( mSlotTx ) {
+		mTxQueueMutex.lock();
+		mTxQueue.splice( mTxQueue.end(), frames );
+		while ( mTxQueue.size() > TX_QUEUE_MAX ) {
+			uint8_t oldest = mTxQueue.front().block_id;
+			while ( not mTxQueue.empty() and mTxQueue.front().block_id == oldest ) {
+				mTxQueue.pop_front();
+			}
+		}
+		mTxQueueMutex.unlock();
+		mInterruptMutex.lock();
+		trySlotSend();
+		mInterruptMutex.unlock();
+		return len;
+	}
+
+	for ( auto it = frames.begin(); it != frames.end(); it++ ) {
+		uint64_t waitStart = Board::GetTicks();
+		while ( mSending and Board::GetTicks() - waitStart < txTimeout ) {
+			usleep( 50 );
+		}
+		mInterruptMutex.lock();
+		sendFrame( it->data.data(), it->data.size(), std::next( it ) == frames.end() );
+		mInterruptMutex.unlock();
 	}
 
 	return len;
@@ -991,6 +1115,8 @@ void SX127x::Interrupt( SPI* spi, int32_t ledPin )
 	mInterruptMutex.lock();
 
 	uint64_t tick_ms = TICKS;
+	uint64_t rxTick = Board::GetTicks();
+	bool rxValid = false;
 
 	// uint8_t opMode = getOpMode( spi );
 	bool txDone = false;
@@ -1014,11 +1140,20 @@ void SX127x::Interrupt( SPI* spi, int32_t ledPin )
 		if ( mModem == LoRa ) {
 			writeRegister( REG_LR_IRQFLAGS, 0xFF );
 		}
+		mSending = false;
+		mLastTxEndTick = rxTick;
+		if ( mSlotTx and trySlotSend() ) {
+			mInterruptMutex.unlock();
+			return;
+		}
 		if ( mSendingEnd ) {
 			startReceiving();
 		}
-		mSending = false;
 // 		gDebug() << "unlock";
+		mInterruptMutex.unlock();
+		return;
+	}
+	if ( mSending ) {
 		mInterruptMutex.unlock();
 		return;
 	}
@@ -1071,6 +1206,7 @@ void SX127x::Interrupt( SPI* spi, int32_t ledPin )
 		uint8_t* buf = new uint8_t[32768];
 		int ret = Receive( rx + 1, len, buf, 32768 );
 		if ( ret > 0 ) {
+			rxValid = true;
 			mRxQueueMutex.lock();
 			mRxQueue.emplace_back( make_pair( buf, ret ) );
 			mRxQueueMutex.unlock();
@@ -1086,6 +1222,11 @@ void SX127x::Interrupt( SPI* spi, int32_t ledPin )
 		}
 	} else {
 		writeRegister( REG_LR_IRQFLAGS, 0xFF );
+	}
+
+	if ( mSlotTx and rxValid ) {
+		updateSlotTiming( rxTick, len );
+		trySlotSend( true );
 	}
 
 // 	gDebug() << "SX127x::Interrupt(" << module << ") done";
@@ -1155,11 +1296,14 @@ uint32_t SX127x::getOpMode( SPI* spi )
 bool SX127x::setOpMode( SPI* spi, uint32_t opMode )
 {
 	writeRegister( spi, REG_OPMODE, ( readRegister(spi, REG_OPMODE) & RF_OPMODE_MASK ) | opMode );
+	if ( opMode == RF_OPMODE_RECEIVER or opMode == RF_OPMODE_TRANSMITTER ) {
+		return true;
+	}
 
 	uint64_t tick = TICKS;
 	uint32_t retry_tick = TICKS;
 	bool stalling = false;
-	while ( getOpMode(spi) != opMode and ( opMode == RF_OPMODE_RECEIVER or TICKS - tick < 250 ) ) {
+	while ( getOpMode(spi) != opMode and TICKS - tick < 250 ) {
 		usleep( 1 );
 		if ( TICKS - tick > 100 ) {
 			if ( not stalling ) {
@@ -1301,13 +1445,13 @@ LuaValue SX127x::infos() const
 
 static uint8_t GetFskBandwidthRegValue( uint32_t bandwidth )
 {
-	for( uint8_t i = 0; i < ( sizeof( FskBandwidths ) / sizeof( FskBandwidth_t ) ) - 1; i++ ) {
-		if( ( bandwidth >= FskBandwidths[i].bandwidth ) and ( bandwidth < FskBandwidths[i + 1].bandwidth ) ) {
-			return FskBandwidths[i].RegValue;
+	uint8_t best = 0;
+	for( uint8_t i = 1; i < ( sizeof( FskBandwidths ) / sizeof( FskBandwidth_t ) ) - 1; i++ ) {
+		if ( std::abs( (int64_t)FskBandwidths[i].bandwidth - (int64_t)bandwidth ) < std::abs( (int64_t)FskBandwidths[best].bandwidth - (int64_t)bandwidth ) ) {
+			best = i;
 		}
 	}
-
-	return 0x01; // 250khz default
+	return FskBandwidths[best].RegValue;
 }
 
 

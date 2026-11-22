@@ -5,6 +5,7 @@
 #include <Mutex.h>
 #include <Lua.h>
 #include <list>
+#include <vector>
 #include "Link.h"
 
 class SPI;
@@ -86,6 +87,11 @@ protected:
 	void setFrequency( SPI* spi, float f );
 	void startReceiving( SPI* spi = nullptr );
 	void startTransmitting();
+	void sendFrame( const uint8_t* frame, uint32_t len, bool last );
+	bool trySlotSend( bool afterRx = false );
+	uint32_t fragmentPayload();
+	uint64_t airTime( uint32_t bytes ) const;
+	void updateSlotTiming( uint64_t tick, uint32_t len );
 	void setModem( SPI* spi, Modem modem );
 	uint32_t getOpMode( SPI* spi );
 	bool setOpMode( SPI* spi, uint32_t mode );
@@ -113,8 +119,7 @@ protected:
 	LUA_PROPERTY("bitrate") uint32_t mBitrate;
 	LUA_PROPERTY("bandwidth") uint32_t mBandwidth;
 	LUA_PROPERTY("bandwidthAfc") uint32_t mBandwidthAfc;
-	LUA_PROPERTY("fdev") uint32_t mFdev;
-	atomic_bool mSending;
+	LUA_PROPERTY("fdev") uint32_t mFdev;	atomic_bool mSending;
 	atomic_bool mSendingEnd;
 	uint64_t mSendTime;
 
@@ -122,6 +127,7 @@ protected:
 	Mutex mPerfMutex;
 	int32_t mRSSI;
 	int32_t mRxQuality;
+	float mRxQualitySmooth;
 	int32_t mPerfTicks;
 	int32_t mPerfLastRxBlock;
 	int32_t mPerfValidBlocks;
@@ -142,6 +148,21 @@ protected:
 
 	// TX
 	uint8_t mTXBlockID;
+	LUA_PROPERTY("slot_tx") bool mSlotTx;
+	typedef struct {
+		uint8_t block_id;
+		std::vector<uint8_t> data;
+	} Frame;
+	list<Frame> mTxQueue;
+	Mutex mTxQueueMutex;
+	uint64_t mLastRxTick;
+	uint64_t mLastRxAirTime;
+	uint64_t mRxAirTime;
+	uint64_t mRxPeriod;
+	uint64_t mRxPeriodWindowMin;
+	uint64_t mRxPeriodWindowStart;
+	uint32_t mSlotMisses;
+	uint64_t mLastTxEndTick;
 
 	// RX
 	int Receive( uint8_t* data, uint32_t datalen, void* pRet, uint32_t len );
