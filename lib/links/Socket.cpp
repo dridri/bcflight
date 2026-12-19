@@ -339,8 +339,8 @@ int Socket::Read( void* buf, uint32_t len, int timeout )
 		auto sin = ( mServerMode ? &mClientSin : &mSin );
 		socklen_t fromsize = sizeof( *sin );
 		ret = recvfrom( mSocket, (DATATYPE)buf, len, 0, (SOCKADDR *)sin, &fromsize );
-		if ( ret <= 0 and errno != EAGAIN) {
-			if ( ( Board::GetTicks() - timebase >= timeout * 1000ULL ) or errno == 11 ) {
+		if ( ret < 0 ) {
+			if ( errno == EAGAIN or errno == EWOULDBLOCK or Board::GetTicks() - timebase >= timeout * 1000ULL ) {
 				return TIMEOUT;
 			}
 			std::cout << "UDP disconnected ( " << ret << " : " << strerror( errno ) << " )\n";
