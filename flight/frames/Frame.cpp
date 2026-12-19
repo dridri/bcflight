@@ -149,6 +149,15 @@ bool Frame::airMode() const
 }
 
 
+void Frame::EngageAirMode()
+{
+	if ( not mAirMode ) {
+		gDebug() << "Now in air mode";
+	}
+	mAirMode = true;
+}
+
+
 vector< Motor* >* Frame::motors()
 {
 	return &mMotors;

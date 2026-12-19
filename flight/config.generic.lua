@@ -12,7 +12,6 @@ frame = Multicopter {
 	maxspeed = 1.0,
 	motor_slew_time = 20, -- Going from 0% to 100% will be slowed to take at least 20ms (avoids gyro noise peaks and motor noise)
 	air_mode = {
-		trigger = 0.1, -- Air mode will be triggered when throttle is over 10% and stay active until disarmed
 		speed = 0.065 -- Motors will never go lower than 6.5% (prevents motor from shutting down completely)
 	},
 	motors = {

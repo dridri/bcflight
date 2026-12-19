@@ -254,6 +254,9 @@ void Stabilizer::Arm()
 
 void Stabilizer::Disarm()
 {
+	if ( mArmed and Main::instance()->blackbox() ) {
+		Main::instance()->blackbox()->RequestSync();
+	}
 	mArmed = false;
 	mRunawayTakeoffTriggered = false;
 }
@@ -411,8 +414,7 @@ void Stabilizer::Update( IMU* imu, float dt )
 		return;
 	}
 
-	// We didn't take off yet (or really close to ground just after take-off), so we bypass stabilization, and just return
-	if ( mFrame->airMode() == false and mThrust <= 0.15f ) {
+	if ( mRunawayTakeoff.grounded( mThrust ) ) {
 		mExcitation.Abort( RateExcitation::StoppedByFlight );
 		mFrame->Stabilize( Vector3f( 0.0f, 0.0f, 0.0f ), mThrust, dt );
 		return;
@@ -574,12 +576,18 @@ void Stabilizer::Update( IMU* imu, float dt )
 
 	mMetrics->Push( { Board::GetTicks(), dt, Vector3f( deltaR, deltaP, deltaY ), imu->gyroscope(), rateIntegral, motorSaturation, thrust, setpoint, excitationAxis, excitation } );
 
-	if ( mRunawayTakeoffEnabled and mRunawayTakeoff.Update( ratePID, imu->gyroscope(), rate_control, thrust, dt ) ) {
+	bool runaway = mRunawayTakeoff.Update( ratePID, imu->gyroscope(), rate_control, thrust, dt );
+	if ( mRunawayTakeoff.airborne() and not mFrame->airMode() ) {
+		mFrame->EngageAirMode();
+		Main::instance()->blackbox()->Enqueue( "Stabilizer:air_mode", "true" );
+	}
+	if ( mRunawayTakeoffEnabled and runaway ) {
 		gError() << "Runaway takeoff detected, disarming";
 		mRunawayTakeoffTriggered = true;
 		mArmed = false;
 		mFrame->Disarm();
 		Main::instance()->blackbox()->Enqueue( "Stabilizer:runaway_takeoff", "true" );
+		Main::instance()->blackbox()->RequestSync();
 		return;
 	}
 

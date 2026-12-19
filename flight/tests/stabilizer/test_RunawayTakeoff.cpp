@@ -51,6 +51,37 @@ TEST_CASE("RunawayTakeoff turns off after 500 ms of stable flight", "[RunawayTak
 }
 
 
+TEST_CASE("RunawayTakeoff sees a hover without stick input as airborne", "[RunawayTakeoff]") {
+	RunawayTakeoff guard;
+	REQUIRE( guard.grounded( 0.13f ) );
+	REQUIRE( not guard.grounded( 0.16f ) );
+	RunUntilTrip( guard, Vector3f( 0.02f, 0.02f, 0.0f ), Vector3f( 5.0f, 5.0f, 5.0f ), Vector3f(), 0.21f, 0.45f );
+	REQUIRE( not guard.airborne() );
+	RunUntilTrip( guard, Vector3f( 0.02f, 0.02f, 0.0f ), Vector3f( 5.0f, 5.0f, 5.0f ), Vector3f(), 0.21f, 0.1f );
+	REQUIRE( guard.airborne() );
+	REQUIRE( guard.active() );
+	REQUIRE( not guard.grounded( 0.0f ) );
+	guard.Reset();
+	REQUIRE( not guard.airborne() );
+	REQUIRE( guard.grounded( 0.13f ) );
+}
+
+
+TEST_CASE("RunawayTakeoff is airborne once it turns off", "[RunawayTakeoff]") {
+	RunawayTakeoff guard;
+	RunUntilTrip( guard, Vector3f( 0.02f, 0.0f, 0.0f ), Vector3f(), Vector3f(), 0.3f, 0.6f );
+	REQUIRE( not guard.active() );
+	REQUIRE( guard.airborne() );
+}
+
+
+TEST_CASE("RunawayTakeoff is not airborne while fighting the PID", "[RunawayTakeoff]") {
+	RunawayTakeoff guard;
+	RunUntilTrip( guard, Vector3f( 0.3f, 0.0f, 0.0f ), Vector3f(), Vector3f(), 0.22f, 2.0f );
+	REQUIRE( not guard.airborne() );
+}
+
+
 TEST_CASE("RunawayTakeoff does not turn off on the ground at low thrust", "[RunawayTakeoff]") {
 	RunawayTakeoff guard;
 	RunUntilTrip( guard, Vector3f(), Vector3f(), Vector3f( 50.0f, 0.0f, 0.0f ), 0.17f, 2.0f );

@@ -13,9 +13,7 @@ Multicopter::Multicopter()
 	: Frame()
 	, mMaxSpeed( 1.0f )
 	, mMotorSlewTime( 0.0f )
-	, mAirModeTrigger( 1.0f )
 	, mAirModeSpeed( 0.0f )
-	// , mAirModeTrigger( config->Number( "frame.air_mode.trigger", 0.35f ) )
 	// , mAirModeSpeed( config->Number( "frame.air_mode.speed", 0.15f ) )
 {
 	/*
@@ -119,13 +117,6 @@ bool Multicopter::Stabilize( const Vector3f& pid_output, float thrust, float dt 
 	if ( not mArmed ) {
 		return false;
 	}
-	if ( thrust >= mAirModeTrigger ) {
-		if ( not mAirMode ) {
-			gDebug() << "Now in air mode";
-		}
-		mAirMode = true;
-	}
-
 	if ( mAirMode or thrust >= 0.0f ) {
 		float expected_min = ( mAirMode ? mAirModeSpeed : 0.0f );
 		float expected_max = mMaxSpeed;

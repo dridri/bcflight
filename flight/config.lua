@@ -38,7 +38,6 @@ frame = Multicopter {
 	maxspeed = 1.0,
 	motor_slew_time = 1, -- Going from 0% to 100% will be slowed to take at least 5ms (avoids gyro noise peaks)
 	air_mode = {
-		trigger = 0.1,
 		speed = 0.08
 	},
 	motors = {

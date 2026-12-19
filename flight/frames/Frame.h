@@ -51,6 +51,7 @@ public:
 
 	LUA_PROPERTY("armed") bool armed() const;
 	bool airMode() const;
+	void EngageAirMode();
 
 	LUA_EXPORT vector< Motor* > motors() const;
 

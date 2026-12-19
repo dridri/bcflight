@@ -11,6 +11,7 @@ static constexpr float STABLE_THRUST = 0.18f;
 static constexpr float STABLE_THRUST_HIGH = 0.27f;
 static constexpr float STABLE_SETPOINT = 5.0f;
 static constexpr float STABLE_DELAY = 0.5f;
+static constexpr float GROUNDED_THRUST = 0.15f;
 
 
 RunawayTakeoff::RunawayTakeoff()
@@ -22,14 +23,28 @@ RunawayTakeoff::RunawayTakeoff()
 void RunawayTakeoff::Reset()
 {
 	mActive = true;
+	mAirborne = false;
 	mTriggerTime = 0.0f;
 	mStableTime = 0.0f;
+	mAirborneTime = 0.0f;
 }
 
 
 bool RunawayTakeoff::active() const
 {
 	return mActive;
+}
+
+
+bool RunawayTakeoff::airborne() const
+{
+	return mAirborne;
+}
+
+
+bool RunawayTakeoff::grounded( float thrust ) const
+{
+	return not mAirborne and thrust <= GROUNDED_THRUST;
 }
 
 
@@ -42,11 +57,17 @@ bool RunawayTakeoff::Update( const Vector3f& pidSum, const Vector3f& gyroscope, 
 	float maxPidSum = std::max( { std::abs( pidSum.x ), std::abs( pidSum.y ), std::abs( pidSum.z ) } );
 	float maxSetpoint = std::max( { std::abs( setpoint.x ), std::abs( setpoint.y ), std::abs( setpoint.z ) } );
 
+	if ( not mAirborne and maxPidSum < STABLE_PIDSUM and thrust >= STABLE_THRUST ) {
+		mAirborneTime += dt;
+		mAirborne = mAirborneTime > STABLE_DELAY;
+	}
+
 	bool stable = maxPidSum < STABLE_PIDSUM and ( thrust >= STABLE_THRUST_HIGH or ( thrust >= STABLE_THRUST and maxSetpoint >= STABLE_SETPOINT ) );
 	if ( stable ) {
 		mStableTime += dt;
 		if ( mStableTime > STABLE_DELAY ) {
 			mActive = false;
+			mAirborne = true;
 			return false;
 		}
 	}

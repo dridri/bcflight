@@ -21,7 +21,6 @@ protected:
 	LUA_PROPERTY("maxspeed") float mMaxSpeed;
 	LUA_PROPERTY("motor_slew_time") float mMotorSlewTime;
 	LUA_PROPERTY("test") float mTest;
-	LUA_PROPERTY("air_mode.trigger") float mAirModeTrigger;
 	LUA_PROPERTY("air_mode.speed") float mAirModeSpeed;
 	LUA_PROPERTY("matrix") std::vector<Vector4f> mMatrix;
 };
