@@ -25,6 +25,8 @@ protected:
 	drmModeModeInfo* mMode;
 	int32_t mZindex;
 	bool mKmsSet;
+	uint64_t mFlipsQueued;
+	uint64_t mFlipsDone;
 };
 
 #endif // DRMSURFACE_H

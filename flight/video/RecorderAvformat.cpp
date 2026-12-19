@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <fcntl.h>
 #include <sys/statvfs.h>
 #include <dirent.h>
 
@@ -7,6 +8,7 @@
 #include "Debug.h"
 #include "Main.h"
 #include "IMU.h"
+#include "Camera.h"
 
 
 RecorderAvformat::RecorderAvformat()
@@ -14,10 +16,14 @@ RecorderAvformat::RecorderAvformat()
 	, Thread( "RecorderAvformat" )
 	, mRecordStartTickMonotonic( 0 )
 	, mActive( false )
+	, mPendingBytes( 0 )
+	, mDroppedSamples( 0 )
 	, mOutputContext( nullptr )
 	, mMuxerReady( false )
 	, mStopWrite( false )
+	, mWriteHalted( false )
 	, mWriteTicks( 0 )
+	, mFlushTicks( 0 )
 	, mGyroFile( nullptr )
 	, mHUDFile( nullptr )
 	, mConsumerRegistered( false )
@@ -51,10 +57,9 @@ void RecorderAvformat::WriteSample( PendingSample* sample )
 		pkt->flags = ( sample->keyframe ? AV_PKT_FLAG_KEY : 0 );
 		pkt->duration = sample->track->stream->time_base.den / ( sample->track->average_fps * sample->track->stream->time_base.num );
 		if ( not mMuxerReady and sample->track->stream->codecpar->extradata == nullptr ) {
-			sample->track->stream->codecpar->extradata = (uint8_t*)malloc( 50 );
-			sample->track->stream->codecpar->extradata_size = 50;
-			// memcpy( sample->track->stream->codecpar->extradata, sample->buf, 50 );
-			memcpy( sample->track->stream->codecpar->extradata, mVideoHeader.data(), 50 );
+			sample->track->stream->codecpar->extradata = (uint8_t*)av_mallocz( mVideoHeader.size() + AV_INPUT_BUFFER_PADDING_SIZE );
+			sample->track->stream->codecpar->extradata_size = mVideoHeader.size();
+			memcpy( sample->track->stream->codecpar->extradata, mVideoHeader.data(), mVideoHeader.size() );
 		}
 	}
 	if ( sample->track->type == TrackTypeAudio ) {
@@ -91,11 +96,52 @@ void RecorderAvformat::WriteSample( PendingSample* sample )
 	// avio_flush( mOutputContext->pb );
 	// sync();
 	av_packet_free(&pkt);
-	if ( errwrite < 0 ) {
-		if ( errwrite == ENOSPC or errno == ENOSPC ) {
+	if ( errwrite < 0 and not mWriteHalted.exchange( true ) ) {
+		gError() << "Video write failed (" << averr( errwrite ) << "), video recording stopped";
+		if ( errwrite == AVERROR(ENOSPC) ) {
 			Board::setDiskFull();
 		}
 	}
+}
+
+
+void RecorderAvformat::OutOfSpace()
+{
+	if ( not mWriteHalted.exchange( true ) ) {
+		gError() << "Less than " << ( MIN_FREE_SPACE >> 20 ) << " MB left on disk, video recording stopped to keep space for the blackbox";
+		Board::setDiskFull();
+	}
+}
+
+
+bool RecorderAvformat::EnoughFreeSpace( int fd )
+{
+	struct statvfs st;
+	if ( fstatvfs( fd, &st ) < 0 ) {
+		return true;
+	}
+	return (uint64_t)st.f_bavail * st.f_frsize >= MIN_FREE_SPACE;
+}
+
+
+// Only ~150 MB of normal memory on the CM4 : letting the page cache fill up with the video makes
+// every thread stall in memory reclaim while the SD card writes it back
+void RecorderAvformat::DropWrittenFromCache()
+{
+	static constexpr int64_t CHUNK = 8 << 20;
+	int64_t pos = ftello64( mOutputFile );
+	if ( pos - mCacheWriteStart < CHUNK ) {
+		return;
+	}
+	fflush( mOutputFile );
+	int fd = fileno( mOutputFile );
+	sync_file_range( fd, mCacheWriteStart, pos - mCacheWriteStart, SYNC_FILE_RANGE_WRITE );
+	if ( mCacheWriteStart > mCacheDropStart ) {
+		sync_file_range( fd, mCacheDropStart, mCacheWriteStart - mCacheDropStart, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER );
+		posix_fadvise( fd, mCacheDropStart, mCacheWriteStart - mCacheDropStart, POSIX_FADV_DONTNEED );
+	}
+	mCacheDropStart = mCacheWriteStart;
+	mCacheWriteStart = pos;
 }
 
 
@@ -105,6 +151,7 @@ bool RecorderAvformat::run()
 	while ( mPendingSamples.size() > 0 ) {
 		PendingSample* sample = mPendingSamples.front();
 		mPendingSamples.pop_front();
+		mPendingBytes -= sample->buflen;
 		mWriteMutex.unlock();
 		WriteSample( sample );
 		delete sample;
@@ -119,11 +166,27 @@ bool RecorderAvformat::run()
 		mGyroMutex.unlock();
 		// fprintf( mGyroFile, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", gyro->t, gyro->gx, gyro->gy, gyro->gz, gyro->ax, gyro->ay, gyro->az );
 		fprintf( mGyroFile, "%llu,%.6f,%.6f,%.6f\n", gyro->t, gyro->gx, gyro->gy, gyro->gz );
+		delete gyro;
 		mGyroMutex.lock();
 	}
 	mGyroMutex.unlock();
 
 	WritePendingHUD();
+
+	if ( Board::GetTicks() - mFlushTicks >= 1000 * 1000 ) {
+		mFlushTicks = Board::GetTicks();
+		if ( not EnoughFreeSpace( fileno( mOutputFile ) ) ) {
+			OutOfSpace();
+		}
+		if ( mGyroFile ) {
+			fflush( mGyroFile );
+		}
+		mHUDMutex.lock();
+		if ( mHUDFile ) {
+			fflush( mHUDFile );
+		}
+		mHUDMutex.unlock();
+	}
 
 	mWriteTicks = Board::WaitTick( 1000 * 1000 / 300, mWriteTicks );
 
@@ -165,6 +228,21 @@ void RecorderAvformat::Start()
 	char filename[256];
 	sprintf( filename, (mBaseDirectory + "/record_%010u.mkv").c_str(), mRecordId );
 	mRecordFilename = std::string( filename );
+
+	int dirfd = open( mBaseDirectory.c_str(), O_DIRECTORY | O_RDONLY );
+	bool enoughSpace = ( dirfd < 0 or EnoughFreeSpace( dirfd ) );
+	if ( dirfd >= 0 ) {
+		close( dirfd );
+	}
+	if ( not enoughSpace ) {
+		gError() << "Less than " << ( MIN_FREE_SPACE >> 20 ) << " MB left on disk, video recording not started";
+		Board::setDiskFull();
+		mActiveMutex.lock();
+		mActive = false;
+		mActiveMutex.unlock();
+		return;
+	}
+	mWriteHalted = false;
 
 	avformat_alloc_output_context2( &mOutputContext, nullptr, nullptr, filename );
 	if ( !mOutputContext ) {
@@ -209,7 +287,9 @@ void RecorderAvformat::Start()
 			track->stream->codecpar->height = track->height;
 			track->stream->codecpar->bit_rate = 0;
 			track->stream->codecpar->codec_tag = 0;
-			track->stream->codecpar->format = std::string(track->format) == "h264" ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_RGB24;
+			track->stream->codecpar->format = AV_PIX_FMT_YUV420P;
+			// The ISP outputs full range YUV (sYCC), untagged in the H.264 stream
+			track->stream->codecpar->color_range = AVCOL_RANGE_JPEG;
 			track->stream->codecpar->extradata = nullptr;
 		}
 	}
@@ -231,6 +311,8 @@ void RecorderAvformat::Start()
 */
 	gTrace() << "A";
 	mOutputFile = fopen( filename, "wb+" );
+	mCacheWriteStart = 0;
+	mCacheDropStart = 0;
 	if ( !mOutputFile ) {
 		gError() << "Could not open " << filename << " : " << strerror(errno);
 		mActiveMutex.lock();
@@ -248,8 +330,12 @@ void RecorderAvformat::Start()
 #else
 		[]( void* thiz, uint8_t* buf, int sz ) {
 #endif
-			FILE* file = static_cast<RecorderAvformat*>(thiz)->mOutputFile;
-			return (int)fwrite( buf, 1, sz, file );
+			RecorderAvformat* self = static_cast<RecorderAvformat*>(thiz);
+			if ( fwrite( buf, 1, sz, self->mOutputFile ) != (size_t)sz ) {
+				return AVERROR( errno ? errno : EIO );
+			}
+			self->DropWrittenFromCache();
+			return sz;
 		},
 		[]( void* thiz, int64_t offset, int whence ) {
 			FILE* file = static_cast<RecorderAvformat*>(thiz)->mOutputFile;
@@ -287,7 +373,8 @@ void RecorderAvformat::Start()
 		fprintf( mGyroFile, "videofilename,record_%010u.mkv\n", mRecordId );
 		fprintf( mGyroFile, "lensprofile,Raspberry Pi Foundation/Raspberry Pi Foundation_Camera Module 3 (Sony IMX708)_Stock wide (120°)_libcamera native 1080p (2304x1296-pBAA)_1080p_16by9_1920x1080-30.00fps.json\n" );
 		fprintf( mGyroFile, "lens_info,wide\n" );
-		fprintf( mGyroFile, "frame_readout_time,%.6f\n", 1.0f / 30.0f );
+		float readout = Main::instance()->camera() ? Main::instance()->camera()->readoutTime() : 0.0f;
+		fprintf( mGyroFile, "frame_readout_time,%.6f\n", readout > 0.0f ? readout : 1.0f / 30.0f );
 		fprintf( mGyroFile, "frame_readout_direction,0\n" );
 		fprintf( mGyroFile, "tscale,0.000001\n" );
 		fprintf( mGyroFile, "gscale,%.6f\n", M_PI / 180.0f ); // BCFlight is in Deg, GCSV is in Rad
@@ -315,6 +402,7 @@ void RecorderAvformat::Start()
 
 	mMuxerReady = false;
 	mRecordStartTickMonotonic = 0;
+	mDroppedSamples = 0;
 	Thread::Start();
 }
 
@@ -336,6 +424,7 @@ void RecorderAvformat::Stop()
 	while ( mPendingSamples.size() > 0 ) {
 		PendingSample* sample = mPendingSamples.front();
 		mPendingSamples.pop_front();
+		mPendingBytes -= sample->buflen;
 		mWriteMutex.unlock();
 		WriteSample( sample );
 		delete sample;
@@ -375,6 +464,7 @@ void RecorderAvformat::Stop()
 		mGyroMutex.unlock();
 		// fprintf( mGyroFile, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", gyro->t, gyro->gx, gyro->gy, gyro->gz, gyro->ax, gyro->ay, gyro->az );
 		fprintf( mGyroFile, "%llu,%.6f,%.6f,%.6f\n", gyro->t, gyro->gx, gyro->gy, gyro->gz );
+		delete gyro;
 		mGyroMutex.lock();
 	}
 	mGyroMutex.unlock();
@@ -451,14 +541,23 @@ void RecorderAvformat::WriteSample( uint32_t track_id, uint64_t record_time_us, 
 		return;
 	}
 
-	if ( mVideoHeader.size() == 0 and track->type == TrackTypeVideo ) {
-		mVideoHeader.insert( mVideoHeader.end(), (uint8_t*)buf, (uint8_t*)buf + std::min( buflen, 50U ) );
+	if ( mVideoHeader.size() == 0 and track->type == TrackTypeVideo and std::string(track->format) == "h264" ) {
+		// Parameter sets only : everything before the first slice NAL unit
+		const uint8_t* data = (const uint8_t*)buf;
+		uint32_t end = buflen;
+		for ( uint32_t i = 0; i + 3 < buflen; i++ ) {
+			if ( data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 1 and ( ( data[i + 3] & 0x1F ) == 1 or ( data[i + 3] & 0x1F ) == 5 ) ) {
+				end = ( i > 0 and data[i - 1] == 0 ) ? i - 1 : i;
+				break;
+			}
+		}
+		mVideoHeader.insert( mVideoHeader.end(), data, data + end );
 	}
 	if ( mAudioHeader.size() == 0 and track->type == TrackTypeAudio ) {
 		mAudioHeader.insert( mAudioHeader.end(), (uint8_t*)buf, (uint8_t*)buf + std::min( buflen, 15U ) );
 	}
 
-	if ( not recording() or mStopWrite ) {
+	if ( not recording() or mStopWrite or mWriteHalted ) {
 		return;
 	}
 
@@ -476,6 +575,18 @@ void RecorderAvformat::WriteSample( uint32_t track_id, uint64_t record_time_us, 
 	}
 	record_time_us -= track->start_sample_time_us;
 
+	// Only ~150 MB of normal memory on the CM4 : a storage slower than the encoder must not eat it all
+	static constexpr size_t MAX_PENDING_BYTES = 32 << 20;
+	if ( track->type == TrackTypeVideo ) {
+		std::lock_guard<std::mutex> lock( mWriteMutex );
+		if ( mPendingBytes + buflen > MAX_PENDING_BYTES ) {
+			if ( mDroppedSamples++ % 30 == 0 ) {
+				gWarning() << "Storage too slow, " << mDroppedSamples << " video frames dropped (" << ( mPendingBytes >> 20 ) << " MB pending)";
+			}
+			return;
+		}
+	}
+
 	PendingSample* sample = new PendingSample;
 	sample->track = track;
 	sample->buf = new uint8_t[buflen];
@@ -487,13 +598,14 @@ void RecorderAvformat::WriteSample( uint32_t track_id, uint64_t record_time_us, 
 	sample->record_time_us = std::max( track->last_sample_time_us + 1, record_time_us );
 	track->last_sample_time_us = sample->record_time_us;
 	mPendingSamples.emplace_back( sample );
+	mPendingBytes += buflen;
 	mWriteMutex.unlock();
 }
 
 
 void RecorderAvformat::WriteGyro( uint64_t record_time_us, const Vector3f& gyro, const Vector3f& accel )
 {
-	if ( not mGyroFile or mRecordStartTickMonotonic == 0 or not recording() or mStopWrite ) {
+	if ( not mGyroFile or mRecordStartTickMonotonic == 0 or not recording() or mStopWrite or mWriteHalted ) {
 		return;
 	}
 
@@ -519,7 +631,7 @@ void RecorderAvformat::WriteGyro( uint64_t record_time_us, const Vector3f& gyro,
 
 bool RecorderAvformat::WriteHUD( uint64_t record_time_us, std::vector<uint8_t>& frame )
 {
-	if ( mRecordStartTickMonotonic == 0 or not recording() or mStopWrite ) {
+	if ( mRecordStartTickMonotonic == 0 or not recording() or mStopWrite or mWriteHalted ) {
 		return false;
 	}
 

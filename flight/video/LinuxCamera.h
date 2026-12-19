@@ -8,6 +8,8 @@
 #include "Camera.h"
 #include "Lua.h"
 #include <set>
+#include <mutex>
+#include <condition_variable>
 
 LUA_CLASS class LinuxCamera : public Camera
 {
@@ -44,6 +46,7 @@ public:
 	// virtual void setNightMode( bool night_mode );
 	LUA_EXPORT virtual void updateSettings();
 	virtual void setHDR( bool hdr, bool force = false );
+	virtual float readoutTime();
 	virtual string switchWhiteBalance();
 	virtual string lockWhiteBalance();
 	virtual string switchExposureMode();
@@ -111,6 +114,11 @@ protected:
 	std::map<libcamera::FrameBuffer*, DRMFrameBuffer*> mPreviewFrameBuffers;
 	DRMSurface* mPreviewSurface;
 	bool mPreviewSurfaceSet;
+	libcamera::Request* mPreviewPending;
+	libcamera::Request* mPreviewOnScreen;
+	uint32_t mPreviewGeneration;
+	std::mutex mPreviewMutex;
+	std::condition_variable mPreviewCond;
 
 	HookThread<LinuxCamera>* mLiveThread;
 	bool mStopping;
@@ -118,6 +126,7 @@ protected:
  	bool setWhiteBalance( const std::string& mode, libcamera::ControlList* controlsList = nullptr );
 
 	void requestComplete( libcamera::Request* request );
+	void requeueRequest( libcamera::Request* request );
 	void pushControlList( const libcamera::ControlList& list );
 	bool LiveThreadRun();
 	bool RecordThreadRun();

@@ -3,6 +3,9 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <stdio.h>
+#include <errno.h>
+#include <poll.h>
+#include <string.h>
 #include <list>
 #include <algorithm>
 #include "Debug.h"
@@ -12,6 +15,8 @@ std::list< uint32_t > usedPlanes;
 DRMSurface::DRMSurface( int32_t zindex )
 	: mZindex( zindex )
 	, mKmsSet( false )
+	, mFlipsQueued( 0 )
+	, mFlipsDone( 0 )
 {
 	drmModeRes* resources = drmModeGetResources( drmFd() );
 	drmModeConnector* connector = nullptr;
@@ -106,6 +111,25 @@ void DRMSurface::Show( DRMFrameBuffer* fb )
 	if ( mZindex == 0 and not mKmsSet ) {
 		mKmsSet = true;
 		drmModeSetCrtc( drmFd(), mCrtcId, fb->handle(), 0, 0, &mConnectorId, 1, mMode );
+	} else if ( mZindex == 0 ) {
+		if ( drmModePageFlip( drmFd(), mCrtcId, fb->handle(), DRM_MODE_PAGE_FLIP_EVENT, this ) < 0 ) {
+			gWarning() << "drmModePageFlip failed: " << strerror(errno);
+			return;
+		}
+		uint64_t target = ++mFlipsQueued;
+		drmEventContext ctx = {};
+		ctx.version = 2;
+		ctx.page_flip_handler = []( int, unsigned int, unsigned int, unsigned int, void* data ) {
+			static_cast<DRMSurface*>(data)->mFlipsDone++;
+		};
+		while ( mFlipsDone < target ) {
+			pollfd pfd = { drmFd(), POLLIN, 0 };
+			if ( poll( &pfd, 1, 100 ) <= 0 ) {
+				gWarning() << "Page flip timed out";
+				break;
+			}
+			drmHandleEvent( drmFd(), &ctx );
+		}
 	} else {
 		if ( drmModeSetPlane( drmFd(), mPlaneId, mCrtcId, fb->handle(), 0, 0, 0, mMode->hdisplay, mMode->vdisplay, 0, 0, fb->width() << 16, fb->height() << 16 ) ) {
 			throw std::runtime_error("drmModeSetPlane failed: " + std::string(strerror(errno)));

@@ -86,6 +86,7 @@ public:
 	void setPanOffset( float degres );
 
 	virtual LuaValue infos() { return LuaValue(); }
+	virtual float readoutTime() { return 0.0f; }
 	static LuaValue infosAll();
 
 protected:

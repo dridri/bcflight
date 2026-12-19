@@ -2,6 +2,7 @@
 #include <sys/ioctl.h>
 #include <linux/v4l2-controls.h>
 #include <linux/videodev2.h>
+#include <linux/v4l2-subdev.h>
 #include "LinuxCamera.h"
 #include "LiveOutput.h"
 #include "Debug.h"
@@ -102,6 +103,10 @@ LinuxCamera::LinuxCamera()
 	, mStillStreamConfiguration( nullptr )
 	, mPreviewSurface( nullptr )
 	, mPreviewSurfaceSet( false )
+	, mPreviewPending( nullptr )
+	, mPreviewOnScreen( nullptr )
+	, mPreviewGeneration( 0 )
+	, mLiveThread( nullptr )
 	, mStopping( false )
 {
 	fDebug();
@@ -204,9 +209,12 @@ void LinuxCamera::Start()
 		return;
 	}
 
-	if ( dynamic_cast<LiveOutput*>(mLiveEncoder) != nullptr and !mPreviewSurface ) {
+	if ( mLiveEncoder and mLiveEncoder->find<LiveOutput>() and !mPreviewSurface ) {
 		mLivePreview = true;
 		mPreviewSurface = new DRMSurface();
+		mLiveThread = new HookThread<LinuxCamera>( "camera_preview", this, &LinuxCamera::LiveThreadRun );
+		mLiveThread->Start();
+		mLiveThread->setPriority( 90 );
 	}
 
 	mCamera = sCameraManager->get( sCameraManager->cameras()[0]->id() );
@@ -233,7 +241,7 @@ void LinuxCamera::Start()
 		mStillStreamConfiguration = &mCameraConfiguration->at(iStream++);
 	}
 
-	uint32_t bufferCount = 1;
+	uint32_t bufferCount = 5;
 
 	if ( mRawStreamConfiguration ) {
 		mRawStreamConfiguration->pixelFormat = libcamera::formats::SRGGB12_CSI2P;
@@ -377,11 +385,11 @@ void LinuxCamera::Start()
 		mRequests.push_back(std::move(request));
 	}
 
-	if ( mVideoEncoder ) {
-		mVideoEncoder->SetInputResolution( mWidth, mHeight );
+	if ( mVideoEncoder and mVideoStreamConfiguration ) {
+		mVideoEncoder->SetInputResolution( mVideoStreamConfiguration->size.width, mVideoStreamConfiguration->size.height, mVideoStreamConfiguration->stride );
 	}
-	if ( mLiveEncoder ) {
-		mLiveEncoder->SetInputResolution( mWidth, mHeight );
+	if ( mLiveEncoder and mPreviewStreamConfiguration ) {
+		mLiveEncoder->SetInputResolution( mPreviewStreamConfiguration->size.width, mPreviewStreamConfiguration->size.height, mPreviewStreamConfiguration->stride );
 	}
 
 	mCamera->requestCompleted.connect( this, &LinuxCamera::requestComplete );
@@ -453,15 +461,12 @@ void LinuxCamera::requestComplete( libcamera::Request* request )
 		gDebug() << "Color temperature: " << mColorTemperature;
 		*/
 		if ( buffers.size() > 0 ) {
-			libcamera::ControlList mergedControls;
+			bool shown = false;
 			for ( auto bufferPair : buffers ) {
 				const libcamera::Stream* stream = bufferPair.first;
 				libcamera::FrameBuffer* buffer = bufferPair.second;
-				if ( stream == mPreviewStreamConfiguration->stream() ) {
-					if ( mLivePreview and mPreviewSurface and ( mPreviewFrameBuffers.size() > 1 or not mPreviewSurfaceSet ) ) {
-						mPreviewSurfaceSet = true;
-						mPreviewSurface->Show( mPreviewFrameBuffers[buffer] );
-					}
+				if ( mPreviewStreamConfiguration and stream == mPreviewStreamConfiguration->stream() ) {
+					shown = mLivePreview and mPreviewSurface;
 				}
 				if ( mPreviewStreamConfiguration and stream == mPreviewStreamConfiguration->stream() ) {
 					if ( mLiveEncoder ) {
@@ -485,19 +490,36 @@ void LinuxCamera::requestComplete( libcamera::Request* request )
 						mVideoEncoder->EnqueueBuffer( sz, mPlaneBuffers[buffer], timestamp_ns / 1000, buffer->planes()[0].fd.get() );
 					}
 				}
-				mControlListQueueMutex.lock();
-				libcamera::ControlList& controls = mControlListQueue[stream];
-				if ( controls.size() > 0 ) {
-					mergeControlLists( mergedControls, controls );
-					controls.clear();
-				}
-				mControlListQueueMutex.unlock();
 			}
-			request->reuse( libcamera::Request::ReuseBuffers );
-			mergeControlLists( request->controls(), mergedControls );
-			mCamera->queueRequest( request );
+			if ( shown ) {
+				// The ISP must not write into a buffer that is on screen or waiting for its page flip:
+				// the display thread gives it back once the next frame is on screen
+				std::lock_guard<std::mutex> lock( mPreviewMutex );
+				if ( mPreviewPending ) {
+					requeueRequest( mPreviewPending );
+				}
+				mPreviewPending = request;
+				mPreviewCond.notify_one();
+			} else {
+				requeueRequest( request );
+			}
 		}
 	}
+}
+
+
+void LinuxCamera::requeueRequest( libcamera::Request* request )
+{
+	request->reuse( libcamera::Request::ReuseBuffers );
+	mControlListQueueMutex.lock();
+	for ( auto& entry : mControlListQueue ) {
+		if ( entry.second.size() > 0 ) {
+			mergeControlLists( request->controls(), entry.second );
+			entry.second.clear();
+		}
+	}
+	mControlListQueueMutex.unlock();
+	mCamera->queueRequest( request );
 }
 
 
@@ -513,6 +535,33 @@ void LinuxCamera::Resume()
 
 bool LinuxCamera::LiveThreadRun()
 {
+	libcamera::Request* request = nullptr;
+	uint32_t generation = 0;
+	{
+		std::unique_lock<std::mutex> lock( mPreviewMutex );
+		mPreviewCond.wait_for( lock, std::chrono::milliseconds( 100 ), [this] { return mPreviewPending != nullptr; } );
+		std::swap( request, mPreviewPending );
+		generation = mPreviewGeneration;
+	}
+	if ( not request ) {
+		return true;
+	}
+
+	auto it = request->buffers().find( mPreviewStreamConfiguration->stream() );
+	if ( it != request->buffers().end() ) {
+		mPreviewSurface->Show( mPreviewFrameBuffers[it->second] );
+	}
+
+	std::lock_guard<std::mutex> lock( mPreviewMutex );
+	if ( generation != mPreviewGeneration ) {
+		std::lock_guard<std::mutex> aliveLock( mRequestsAliveMutex );
+		mRequestsAlive.erase( request );
+		return true;
+	}
+	if ( mPreviewOnScreen ) {
+		requeueRequest( mPreviewOnScreen );
+	}
+	mPreviewOnScreen = request;
 	return true;
 }
 
@@ -529,6 +578,39 @@ bool LinuxCamera::TakePictureThreadRun()
 }
 
 
+float LinuxCamera::readoutTime()
+{
+	for ( int i = 0; i < 4; i++ ) {
+		std::string dev = std::string("/dev/v4l-subdev") + (char)('0' + i);
+		int fd = open( dev.c_str(), O_RDWR, 0 );
+		if ( fd < 0 ) {
+			continue;
+		}
+		v4l2_ext_control pixelRate {};
+		pixelRate.id = V4L2_CID_PIXEL_RATE;
+		v4l2_ext_controls ctrls {};
+		ctrls.which = V4L2_CTRL_WHICH_CUR_VAL;
+		ctrls.count = 1;
+		ctrls.controls = &pixelRate;
+		v4l2_control hblank { V4L2_CID_HBLANK, 0 };
+		v4l2_subdev_format format {};
+		format.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+		format.pad = 0;
+		bool ok = !xioctl( fd, VIDIOC_G_EXT_CTRLS, &ctrls ) and !xioctl( fd, VIDIOC_G_CTRL, &hblank ) and !xioctl( fd, VIDIOC_SUBDEV_G_FMT, &format );
+		close( fd );
+		if ( not ok or pixelRate.value64 <= 0 ) {
+			continue;
+		}
+		float lineTime = (float)( format.format.width + hblank.value ) / (float)pixelRate.value64;
+		// IMX708 Quad Bayer HDR reads the two rows of each 2x2 cluster before combining them (measured : 17.6 ms instead of 8.7)
+		float rows = format.format.height * ( mHDR ? 2 : 1 );
+		gDebug() << "Sensor readout time : " << rows * lineTime * 1000.0f << " ms (" << format.format.width << "x" << format.format.height << ", hblank " << hblank.value << ", pixel rate " << pixelRate.value64 << ")";
+		return rows * lineTime;
+	}
+	return 0.0f;
+}
+
+
 void LinuxCamera::setHDR( bool hdr, bool force )
 {
 	if ( mHDR == hdr and not force ) {
@@ -541,6 +623,15 @@ void LinuxCamera::setHDR( bool hdr, bool force )
 	if ( wasRunning ) {
 		mStopping = true;
 		mCamera->stop();
+		{
+			std::lock_guard<std::mutex> lock( mPreviewMutex );
+			std::lock_guard<std::mutex> aliveLock( mRequestsAliveMutex );
+			mRequestsAlive.erase( mPreviewPending );
+			mRequestsAlive.erase( mPreviewOnScreen );
+			mPreviewPending = nullptr;
+			mPreviewOnScreen = nullptr;
+			mPreviewGeneration++;
+		}
 		mRequestsAliveMutex.lock();
 		while ( mRequestsAlive.size() > 0 ) {
 			mRequestsAliveMutex.unlock();

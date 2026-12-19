@@ -5,6 +5,7 @@ extern "C" {
 	#include <libavformat/avformat.h>
 	#include <libavcodec/avcodec.h>
 };
+#include <atomic>
 #include "Recorder.h"
 #include "Thread.h"
 
@@ -62,6 +63,11 @@ protected:
 	bool run();
 	void WriteSample( PendingSample* sample );
 	void WritePendingHUD();
+	void DropWrittenFromCache();
+	void OutOfSpace();
+	static bool EnoughFreeSpace( int fd );
+
+	static constexpr uint64_t MIN_FREE_SPACE = 1ULL << 30;
 
 	LUA_PROPERTY("base_directory") string mBaseDirectory;
 	uint32_t mRecordId;
@@ -73,16 +79,22 @@ protected:
 	std::vector< Track* > mTracks;
 	std::mutex mWriteMutex;
 	std::list< PendingSample* > mPendingSamples;
+	size_t mPendingBytes;
+	uint64_t mDroppedSamples;
 	AVFormatContext* mOutputContext;
 	bool mMuxerReady;
 	bool mStopWrite;
+	std::atomic<bool> mWriteHalted;
 	uint64_t mWriteTicks;
+	uint64_t mFlushTicks;
 
 	std::vector< uint8_t > mVideoHeader;
 	std::vector< uint8_t > mAudioHeader;
 
 	uint8_t mOutputBuffer[1024 * 1024];
 	FILE* mOutputFile;
+	int64_t mCacheWriteStart;
+	int64_t mCacheDropStart;
 	FILE* mGyroFile;
 	std::mutex mGyroMutex;
 	std::list< PendingGyro* > mPendingGyros;
