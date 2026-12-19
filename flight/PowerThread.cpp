@@ -57,7 +57,6 @@ PowerThread::PowerThread( Main* main )
 	, mLowVoltageBuzzerPin( -1 )
 	, mLowVoltageTick( 0 )
 	, mLowVoltagePatternCase( 0 )
-	, mSaveTicks( Board::GetTicks() )
 	, mTicks( Board::GetTicks() )
 	, mCellsCount( 0 )
 	, mVBat( 0.0f )
@@ -120,10 +119,6 @@ PowerThread::PowerThread( Main* main )
 		}
 	}
 	*/
-
-	mLastVBat = atof( Board::LoadRegister( "VBat" ).c_str() );
-	mCurrentTotal = atof( Board::LoadRegister( "CurrentTotal" ).c_str() );
-	mCellsCount = atof( Board::LoadRegister( "CellsCount" ).c_str() );
 }
 
 
@@ -270,13 +265,6 @@ bool PowerThread::run()
 	}
 	// mBatteryLevel = max( 0.0f, min( 1.0f, mBatteryLevel ) );
 	mBatteryLevel = min( 1.0f, mBatteryLevel );
-
-	if ( Board::GetTicks() - mSaveTicks >= 5 * 1000 * 1000 ) {
-		Board::SaveRegister( "VBat", to_string( mVBat ) );
-		Board::SaveRegister( "CurrentTotal", to_string( mCurrentTotal ) );
-		Board::SaveRegister( "BatteryCapacity", to_string( mBatteryCapacity ) );
-		mSaveTicks = Board::GetTicks();
-	}
 
 #ifdef SYSTEM_NAME_Linux
 	mCapacityMutex.unlock();

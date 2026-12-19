@@ -3,6 +3,7 @@
 
 #include <Thread.h>
 #include <mutex>
+#include <atomic>
 #include "Config.h"
 #include "Vector.h"
 
@@ -16,6 +17,7 @@ public:
 	~BlackBox();
 
 	LUA_PROPERTY("id") const uint32_t id() const;
+	void RequestSync();
 	LUA_EXPORT void Enqueue( const string& data, const string& value );
 	template<typename T, int n> void Enqueue( const string& data, const Vector<T, n>& v );
 	void Enqueue( const string* data, const string* values, int n );
@@ -45,7 +47,8 @@ protected:
 #ifdef SYSTEM_NAME_Linux
 	void Push( list< string >& entries );
 	pthread_mutex_t mQueueMutex;
-	uint32_t mSyncCounter;
+	uint64_t mLastSyncTicks;
+	std::atomic<bool> mSyncRequested;
 	static const uint32_t MAX_QUEUE_SIZE = 1000; // overrun threshold
 	static const uint32_t OVERRUN_DROP_COUNT = 100; // number of entries to skip in case of overrun
 #endif

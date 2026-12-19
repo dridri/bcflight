@@ -22,8 +22,13 @@
 
 #ifdef SYSTEM_NAME_Linux
 #include <dirent.h>
+#include <thread>
+#include <sys/ioctl.h>
+#include <sys/statvfs.h>
+#include <linux/fs.h>
 #endif
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include "Main.h"
 #include "Config.h"
 #include "Console.h"
@@ -57,6 +62,52 @@
 #endif
 
 Main* Main::mInstance = nullptr;
+
+
+#ifdef SYSTEM_NAME_Linux
+// Without it the SD card still considers deleted recordings as used, and stalls for seconds while writing new ones
+// Once per boot only (/run is a tmpfs), so that a flight restarted after a crash does not stall the card
+static void TrimStorage()
+{
+	static constexpr const char* marker = "/run/flight-trimmed";
+	static constexpr uint64_t CHUNK = 1ULL << 30;
+
+	if ( access( marker, F_OK ) == 0 ) {
+		return;
+	}
+	close( open( marker, O_CREAT | O_WRONLY, 0644 ) );
+
+	int fd = open( "/var", O_RDONLY | O_DIRECTORY );
+	struct statvfs st;
+	if ( fd < 0 or fstatvfs( fd, &st ) < 0 ) {
+		gWarning() << "Cannot trim /var : " << strerror( errno );
+		if ( fd >= 0 ) {
+			close( fd );
+		}
+		return;
+	}
+
+	uint64_t size = (uint64_t)st.f_blocks * st.f_frsize;
+	uint64_t trimmed = 0;
+	for ( uint64_t start = 0; start < size; start += CHUNK ) {
+		Board::setTrimProgress( start * 100 / size );
+		Stabilizer* stabilizer = Main::instance()->stabilizer();
+		if ( stabilizer and stabilizer->armed() ) {
+			gWarning() << "SD card trim interrupted by arming";
+			break;
+		}
+		struct fstrim_range range = { start, CHUNK, 0 };
+		if ( ioctl( fd, FITRIM, &range ) < 0 ) {
+			gWarning() << "SD card trim failed : " << strerror( errno );
+			break;
+		}
+		trimmed += range.len;
+	}
+	Board::setTrimProgress( -1 );
+	close( fd );
+	gDebug() << "Trimmed " << ( trimmed >> 20 ) << " MB on /var";
+}
+#endif
 
 
 Main* Main::instance()
@@ -96,6 +147,11 @@ Main::Main( int ac, char** av )
 	if ( std::getenv("INVOCATION_ID") != nullptr ) {
 		Debug::setColors( false );
 	}
+	// With ~150 MB of normal memory, the page cache of the recordings evicts our code, and a page fault behind a saturated SD card stalls a thread for seconds
+	if ( mlockall( MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT ) < 0 ) {
+		gWarning() << "mlockall failed : " << strerror( errno );
+	}
+	std::thread( TrimStorage ).detach();
 #endif
 
 	mBoard = new Board();

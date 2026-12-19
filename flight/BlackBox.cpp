@@ -11,7 +11,8 @@ BlackBox::BlackBox()
 	, mID( 0 )
 	, mFile( nullptr )
 #ifdef SYSTEM_NAME_Linux
-	, mSyncCounter( 0 )
+	, mLastSyncTicks( 0 )
+	, mSyncRequested( false )
 #endif
 {
 #ifdef SYSTEM_NAME_Linux
@@ -60,11 +61,19 @@ BlackBox::~BlackBox()
 
 void BlackBox::Start( bool enabled )
 {
-	if ( enabled and not Thread::running() ) {
-		Thread::Start();
-	} else {
+	if ( not enabled ) {
 		Thread::Stop();
+	} else if ( not Thread::running() ) {
+		Thread::Start();
 	}
+}
+
+
+void BlackBox::RequestSync()
+{
+#ifdef SYSTEM_NAME_Linux
+	mSyncRequested = true;
+#endif
 }
 
 
@@ -256,20 +265,22 @@ bool BlackBox::run()
 	}
 
 	if ( data.length() > 0 ) {
-		if ( fwrite( data.c_str(), data.length(), 1, mFile ) != data.length() ) {
+		if ( fwrite( data.c_str(), data.length(), 1, mFile ) != 1 ) {
 			if ( errno == ENOSPC ) {
 				Board::setDiskFull();
 			}
 		}
-		// fsync() only every 5 cycles (50ms) instead of each cycle
-		if ( mSyncCounter == 0 ) {
-			if ( fflush( mFile ) < 0 or fsync( fileno( mFile ) ) < 0 ) {
-				if ( errno == ENOSPC ) {
-					Board::setDiskFull();
-				}
+	}
+
+	// Each fsync() commits the ext4 journal, which stalls the video recording sharing the SD card
+	uint64_t now = Board::GetTicks();
+	if ( mFile and ( mSyncRequested.exchange( false ) or now - mLastSyncTicks >= 1000 * 1000 ) ) {
+		mLastSyncTicks = now;
+		if ( fflush( mFile ) < 0 or fsync( fileno( mFile ) ) < 0 ) {
+			if ( errno == ENOSPC ) {
+				Board::setDiskFull();
 			}
 		}
-		mSyncCounter = ( mSyncCounter + 1 ) % 5;
 	}
 #endif
 

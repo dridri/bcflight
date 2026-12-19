@@ -67,6 +67,7 @@ uint32_t Board::mCPUTemp = 0;
 uint32_t Board::mCPULoad = 0;
 uint32_t Board::mMemoryUsage = 0;
 bool Board::mDiskFull = false;
+int32_t Board::mTrimProgress = -1;
 vector< string > Board::mBoardMessages;
 map< string, bool > Board::mDefectivePeripherals;
 
@@ -221,6 +222,9 @@ vector< string > Board::messages()
 	}
 	if ( mDiskFull ) {
 		msgs.emplace_back( "No free space on disk" );
+	}
+	if ( mTrimProgress >= 0 ) {
+		msgs.emplace_back( "Trimming SD card... " + to_string(mTrimProgress) + " %" );
 	}
 	if ( mCPUTemp > 80 ) {
 		msgs.emplace_back( "High CPU Temp (" + to_string(mCPUTemp) + "\xB0"" C)" );
@@ -690,7 +694,16 @@ uint32_t Board::FreeDiskSpace()
 
 void Board::setDiskFull()
 {
+	if ( not mDiskFull ) {
+		gError() << "No free space on disk";
+	}
 	mDiskFull = true;
+}
+
+
+void Board::setTrimProgress( int32_t percent )
+{
+	mTrimProgress = percent;
 }
 
 

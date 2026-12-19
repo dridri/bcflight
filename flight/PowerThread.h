@@ -68,10 +68,8 @@ private:
 	uint64_t mLowVoltageTick;
 	uint32_t mLowVoltagePatternCase;
 
-	uint64_t mSaveTicks;
 	uint64_t mTicks;
 	uint32_t mCellsCount;
-	float mLastVBat;
 	float mVBat;
 	float mCurrentTotal;
 	float mCurrentDraw;

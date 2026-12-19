@@ -71,6 +71,7 @@ public:
 	static uint32_t MemoryUsage();
 	static uint32_t FreeDiskSpace();
 	static void setDiskFull();
+	static void setTrimProgress( int32_t percent );
 
 	static vector< string > messages();
 	static map< string, bool >& defectivePeripherals();
@@ -103,6 +104,7 @@ private:
 	static uint32_t mCPUTemp;
 	static uint32_t mMemoryUsage;
 	static bool mDiskFull;
+	static int32_t mTrimProgress;
 
 	static vector< string > mBoardMessages;
 	static map< string, bool > mDefectivePeripherals;

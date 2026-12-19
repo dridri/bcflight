@@ -433,6 +433,11 @@ void Board::setDiskFull()
 }
 
 
+void Board::setTrimProgress( int32_t percent )
+{
+}
+
+
 extern "C" uint32_t _mem_usage()
 {
 	return 0; // TODO
